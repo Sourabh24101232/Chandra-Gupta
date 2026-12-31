@@ -1,0 +1,9 @@
+# Core LangChain & LangGraph (Stage 0)
+langchain>=1.7.0
+langchain-core>=1.9.0
+langchain-google-genai>=4.6.0
+langgraph>=1.3.0
+langgraph-checkpoint>=4.4.0
+langsmith>=0.18.0
+python-dotenv>=1.2.0
+pydantic>=2.14.0

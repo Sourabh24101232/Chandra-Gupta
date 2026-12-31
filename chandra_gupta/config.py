@@ -1,0 +1,64 @@
+"""Centralized application settings loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Load .env before any LangChain/LangSmith objects are constructed.
+load_dotenv(PROJECT_ROOT / ".env")
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Immutable configuration for Chandra-Gupta."""
+
+    google_api_key: str = field(repr=False)
+    gemini_model: str
+    embedding_model: str
+    data_dir: Path
+    db_path: Path
+    vector_store_dir: Path
+    notes_dir: Path
+    langsmith_tracing: bool
+    langsmith_api_key: str = field(repr=False)
+    langsmith_project: str
+    mcp_expense_url: str
+
+    def ensure_directories(self) -> None:
+        """Create runtime data directories if they do not already exist."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.vector_store_dir.mkdir(parents=True, exist_ok=True)
+        self.notes_dir.mkdir(parents=True, exist_ok=True)
+
+
+def _as_bool(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def load_settings() -> Settings:
+    """Build a Settings instance from the current environment."""
+    data_dir = PROJECT_ROOT / "data"
+    return Settings(
+        google_api_key=os.getenv("GOOGLE_API_KEY", "").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+        embedding_model=os.getenv(
+            "GEMINI_EMBEDDING_MODEL", "text-embedding-004"
+        ).strip(),
+        data_dir=data_dir,
+        db_path=data_dir / "chandra_gupta.db",
+        vector_store_dir=data_dir / "vector_stores",
+        notes_dir=data_dir / "notes",
+        langsmith_tracing=_as_bool(os.getenv("LANGSMITH_TRACING")),
+        langsmith_api_key=os.getenv("LANGSMITH_API_KEY", "").strip(),
+        langsmith_project=os.getenv("LANGSMITH_PROJECT", "chandra-gupta").strip(),
+        mcp_expense_url=os.getenv("MCP_EXPENSE_URL", "").strip(),
+    )
+
+
+settings = load_settings()

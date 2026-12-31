@@ -1,0 +1,42 @@
+# Local planning guide (do not push to GitHub)
+guide.md
+
+# Virtual environments
+botenv/
+.venv/
+venv/
+env/
+
+# Environment variables & secrets
+.env
+.env.*
+.streamlit/secrets.toml
+
+# Runtime data (SQLite DB, persisted vector stores)
+data/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Testing & tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
