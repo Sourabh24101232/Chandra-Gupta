@@ -1,4 +1,4 @@
-"""Public backend facade for Chandra-Gupta (Stage 4)."""
+"""Public backend facade for Chandra-Gupta (Stage 5)."""
 
 from __future__ import annotations
 
@@ -7,20 +7,56 @@ from collections.abc import Iterator
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
+from chandra_gupta.db import (
+    create_checkpointer,
+    delete_thread,
+    get_sqlite_connection,
+    init_metadata_tables,
+    list_threads,
+    upsert_thread,
+)
 from chandra_gupta.graph import build_graph
-from chandra_gupta.message_utils import extract_text, format_messages_for_ui
+from chandra_gupta.message_utils import (
+    extract_text,
+    format_messages_for_ui,
+    make_thread_title,
+)
 
-# Lazy-compiled default graph so importing backend.py succeeds even before
-# GOOGLE_API_KEY is configured, and fails clearly only when invoked.
+# Lazy-initialized SQLite connection, checkpointer, and compiled graph.
+_db_conn = None
+_checkpointer = None
 _chatbot = None
+
+
+def _ensure_initialized() -> None:
+    """Initialize SQLite connection, metadata schema, checkpointer, and graph."""
+    global _db_conn, _checkpointer, _chatbot
+    if _chatbot is not None and _db_conn is not None and _checkpointer is not None:
+        return
+    if _db_conn is None:
+        _db_conn = get_sqlite_connection()
+        init_metadata_tables(_db_conn)
+    if _checkpointer is None:
+        _checkpointer = create_checkpointer(_db_conn)
+    if _chatbot is None:
+        _chatbot = build_graph(checkpointer=_checkpointer)
 
 
 def get_chatbot():
     """Return the singleton compiled LangGraph chatbot."""
-    global _chatbot
-    if _chatbot is None:
-        _chatbot = build_graph()
+    _ensure_initialized()
     return _chatbot
+
+
+def _record_user_turn(thread_id: str, user_text: str) -> None:
+    """Insert thread row with a readable title on first turn, or bump updated_at."""
+    _ensure_initialized()
+    existing = {row["thread_id"]: row["title"] for row in list_threads(_db_conn)}
+    current_title = existing.get(thread_id)
+    if current_title is None or current_title == "New chat":
+        upsert_thread(_db_conn, thread_id, title=make_thread_title(user_text))
+    else:
+        upsert_thread(_db_conn, thread_id)
 
 
 def new_thread_id() -> str:
@@ -28,8 +64,20 @@ def new_thread_id() -> str:
     return str(uuid.uuid4())
 
 
+def list_all_threads() -> list[dict[str, str]]:
+    """List persisted threads ordered most-recently-updated first."""
+    _ensure_initialized()
+    return list_threads(_db_conn)
+
+
+def remove_thread(thread_id: str) -> None:
+    """Delete a thread and all of its SQLite checkpoints."""
+    _ensure_initialized()
+    delete_thread(_db_conn, _checkpointer, str(thread_id))
+
+
 def get_thread_messages(thread_id: str) -> list[dict[str, str]]:
-    """Load and format persisted messages for a thread from the checkpointer."""
+    """Load and format persisted messages for a thread from SQLite checkpoints."""
     state = get_chatbot().get_state(
         config={"configurable": {"thread_id": str(thread_id)}}
     )
@@ -39,7 +87,9 @@ def get_thread_messages(thread_id: str) -> list[dict[str, str]]:
 
 def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
     """Send one user message on `thread_id` and return the assistant reply."""
-    config = {"configurable": {"thread_id": str(thread_id)}}
+    tid = str(thread_id)
+    _record_user_turn(tid, user_text)
+    config = {"configurable": {"thread_id": tid}}
     result = get_chatbot().invoke(
         {"messages": [HumanMessage(content=user_text)]},
         config=config,
@@ -50,7 +100,9 @@ def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
 
 def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[str]:
     """Stream non-empty assistant text chunks for one user turn."""
-    config = {"configurable": {"thread_id": str(thread_id)}}
+    tid = str(thread_id)
+    _record_user_turn(tid, user_text)
+    config = {"configurable": {"thread_id": tid}}
     for message_chunk, _metadata in get_chatbot().stream(
         {"messages": [HumanMessage(content=user_text)]},
         config=config,
@@ -66,13 +118,15 @@ __all__ = [
     "get_chatbot",
     "get_thread_messages",
     "invoke_chat",
+    "list_all_threads",
     "new_thread_id",
+    "remove_thread",
     "stream_chat",
 ]
 
 
 if __name__ == "__main__":
-    print("=== Stage 1 Memory & Thread Isolation Check ===")
+    print("=== Stage 5 SQLite Persistence Check ===")
     print("Thread t1 | Turn 1:", invoke_chat("Hi, my name is Chandra.", thread_id="t1"))
     print("Thread t1 | Turn 2:", invoke_chat("What is my name?", thread_id="t1"))
-    print("Thread t2 | Turn 1:", invoke_chat("What is my name?", thread_id="t2"))
+    print("Saved threads:", list_all_threads())

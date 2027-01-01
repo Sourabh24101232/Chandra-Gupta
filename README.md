@@ -4,7 +4,7 @@
 
 Built from scratch with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-genai`)**, **FastAPI + SSE**, **Next.js + TypeScript + shadcn/ui**, **PostgreSQL in Docker**, **FAISS + BM25**, **Tavily**, **MCP**, and **LangSmith**.
 
-> **Status:** Stage 4 complete — core LangGraph engine, streaming Streamlit dev/demo client, and multi-thread resume chat are ready. Remaining stages are being built incrementally.
+> **Status:** Stage 5 complete — streaming Streamlit dev/demo client with multi-thread resume and SQLite persistence is ready. Remaining stages are being built incrementally.
 
 ---
 
@@ -25,7 +25,7 @@ Most LLM demos stop at naive retrieve-then-generate scripts trapped inside a pro
 - [x] **Dev/Demo Client (Streamlit)** — lightweight interactive UI for rapid stage-by-stage testing
 - [x] **Token Streaming** — real-time streaming via LangGraph `stream_mode="messages"`
 - [x] **Multi-Thread & Resume** — create, switch, and resume conversations by `thread_id`
-- [ ] **Local Dev Checkpoints (SQLite)** — zero-setup persistence during early local iteration
+- [x] **Local Dev Checkpoints (SQLite)** — zero-setup persistence during early local iteration
 - [ ] **Observability (LangSmith)** — structured run names, tags, metadata (`thread_id`, `user_id`), and `@traceable` spans
 - [ ] **Tools & ReAct Loop** — Tavily web search (optional keyless DuckDuckGo fallback) & calculator with live status events
 - [ ] **Advanced RAG (Hybrid + CRAG + Self-RAG)** — multi-format ingestion (`.pdf`, `.txt`, `.md`, `.docx`, web URLs), persisted FAISS + BM25 (`chunks.json`), RRF fusion, threshold grading, sentence-strip refinement, Tavily query-rewrite fallback, retrieval-need gate, `IsSup` grounding check, and `IsUse` usefulness check
