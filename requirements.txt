@@ -6,3 +6,6 @@ langgraph-checkpoint>=4.4.0
 langsmith>=0.18.0
 python-dotenv>=1.2.0
 pydantic>=2.14.0
+
+# Dev/Demo UI (Stage 2)
+streamlit>=1.47.0
