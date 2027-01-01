@@ -4,7 +4,7 @@
 
 Built from scratch with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-genai`)**, **FastAPI + SSE**, **Next.js + TypeScript + shadcn/ui**, **PostgreSQL in Docker**, **FAISS + BM25**, **Tavily**, **MCP**, and **LangSmith**.
 
-> **Status:** Early setup (Stage 0 complete) — features are being built incrementally stage by stage.
+> **Status:** Stage 1 complete — core LangGraph engine with in-memory persistence is ready. Remaining stages are being built incrementally.
 
 ---
 
@@ -21,7 +21,7 @@ Most LLM demos stop at naive retrieve-then-generate scripts trapped inside a pro
 
 ## Roadmap
 
-- [ ] **Core LangGraph Engine** — stateful graph powered by Google Gemini (`ChatGoogleGenerativeAI`)
+- [x] **Core LangGraph Engine** — stateful graph powered by Google Gemini (`ChatGoogleGenerativeAI`) with `InMemorySaver` persistence
 - [ ] **Dev/Demo Client (Streamlit)** — lightweight interactive UI for rapid stage-by-stage testing
 - [ ] **Token Streaming** — real-time streaming via LangGraph `stream_mode="messages"`
 - [ ] **Multi-Thread & Resume** — create, switch, and resume conversations by `thread_id`
