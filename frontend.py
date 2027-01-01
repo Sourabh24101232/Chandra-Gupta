@@ -1,4 +1,4 @@
-"""Minimal Streamlit dev/demo client for Chandra-Gupta (Stage 2)."""
+"""Minimal Streamlit dev/demo client for Chandra-Gupta (Stage 3)."""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ import uuid
 
 import streamlit as st
 
-from backend import invoke_chat
+from backend import stream_chat
 
 st.set_page_config(page_title="Chandra-Gupta", page_icon="💬", layout="centered")
 st.title("Chandra-Gupta")
-st.caption("Stage 2 — Minimal Dev/Demo Client (LangGraph + Google Gemini)")
+st.caption("Stage 3 — Streaming Dev/Demo Client (LangGraph + Google Gemini)")
 
 # Initialize per-session state so history and thread_id survive Streamlit reruns.
 if "thread_id" not in st.session_state:
@@ -33,15 +33,17 @@ if user_input:
 
     with st.chat_message("assistant"):
         try:
-            with st.spinner("Thinking..."):
-                reply = invoke_chat(
+            reply = st.write_stream(
+                stream_chat(
                     user_input,
                     thread_id=st.session_state["thread_id"],
                 )
-        except Exception as exc:
-            st.error(f"Could not get a response: {exc}")
-        else:
-            st.markdown(reply)
-            st.session_state["message_history"].append(
-                {"role": "assistant", "content": reply}
             )
+        except Exception as exc:
+            st.error(f"Could not stream a response: {exc}")
+        else:
+            reply_text = reply if isinstance(reply, str) else "".join(reply)
+            if reply_text:
+                st.session_state["message_history"].append(
+                    {"role": "assistant", "content": reply_text}
+                )

@@ -1,12 +1,13 @@
-"""Public backend facade for Chandra-Gupta (Stage 1)."""
+"""Public backend facade for Chandra-Gupta (Stage 3)."""
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
 from chandra_gupta.graph import build_graph
+from chandra_gupta.message_utils import extract_text
 
 # Lazy-compiled default graph so importing backend.py succeeds even before
 # GOOGLE_API_KEY is configured, and fails clearly only when invoked.
@@ -21,21 +22,6 @@ def get_chatbot():
     return _chatbot
 
 
-def _content_to_text(content: Any) -> str:
-    """Extract plain text from string or Gemini block-list message content."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and item.get("type") == "text":
-                parts.append(str(item.get("text", "")))
-        return "".join(parts)
-    return str(content) if content is not None else ""
-
-
 def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
     """Send one user message on `thread_id` and return the assistant reply."""
     config = {"configurable": {"thread_id": str(thread_id)}}
@@ -44,10 +30,24 @@ def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
         config=config,
     )
     last_message = result["messages"][-1]
-    return _content_to_text(last_message.content)
+    return extract_text(last_message.content)
 
 
-__all__ = ["get_chatbot", "invoke_chat"]
+def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[str]:
+    """Stream non-empty assistant text chunks for one user turn."""
+    config = {"configurable": {"thread_id": str(thread_id)}}
+    for message_chunk, _metadata in get_chatbot().stream(
+        {"messages": [HumanMessage(content=user_text)]},
+        config=config,
+        stream_mode="messages",
+    ):
+        if isinstance(message_chunk, (AIMessageChunk, AIMessage)):
+            text = extract_text(message_chunk.content)
+            if text:
+                yield text
+
+
+__all__ = ["get_chatbot", "invoke_chat", "stream_chat"]
 
 
 if __name__ == "__main__":
