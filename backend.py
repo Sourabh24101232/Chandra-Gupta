@@ -1,13 +1,14 @@
-"""Public backend facade for Chandra-Gupta (Stage 3)."""
+"""Public backend facade for Chandra-Gupta (Stage 4)."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
 from chandra_gupta.graph import build_graph
-from chandra_gupta.message_utils import extract_text
+from chandra_gupta.message_utils import extract_text, format_messages_for_ui
 
 # Lazy-compiled default graph so importing backend.py succeeds even before
 # GOOGLE_API_KEY is configured, and fails clearly only when invoked.
@@ -20,6 +21,20 @@ def get_chatbot():
     if _chatbot is None:
         _chatbot = build_graph()
     return _chatbot
+
+
+def new_thread_id() -> str:
+    """Generate a new string thread identifier."""
+    return str(uuid.uuid4())
+
+
+def get_thread_messages(thread_id: str) -> list[dict[str, str]]:
+    """Load and format persisted messages for a thread from the checkpointer."""
+    state = get_chatbot().get_state(
+        config={"configurable": {"thread_id": str(thread_id)}}
+    )
+    messages = state.values.get("messages", []) if state and state.values else []
+    return format_messages_for_ui(messages)
 
 
 def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
@@ -47,7 +62,13 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
                 yield text
 
 
-__all__ = ["get_chatbot", "invoke_chat", "stream_chat"]
+__all__ = [
+    "get_chatbot",
+    "get_thread_messages",
+    "invoke_chat",
+    "new_thread_id",
+    "stream_chat",
+]
 
 
 if __name__ == "__main__":
