@@ -1,44 +1,32 @@
 # Chandra-Gupta
 
-**Self-Reflective RAG & Agentic Workflow Engine** — a modular, API-first AI service focused on **evaluated RAG quality**, **durable cross-thread memory**, **human-in-the-loop safety**, and **MCP tool interoperability**.
+**Self-Reflective RAG & Agentic Workflow Engine** — a modular, API-first AI service focused on **evaluated RAG quality**, **durable cross-thread memory**, **human-in-the-loop safety**, **YouTube knowledge synthesis**, and **MCP tool interoperability**.
 
-Built from scratch with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-genai`)**, **FastAPI + SSE**, **Next.js + TypeScript + shadcn/ui**, **PostgreSQL in Docker**, **FAISS + BM25**, **Tavily**, **MCP**, and **LangSmith**.
+Built with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-genai`)**, **FastAPI + SSE**, **Next.js + TypeScript + shadcn/ui**, **PostgreSQL in Docker**, **FAISS + BM25**, **Tavily**, **MCP**, and **LangSmith**.
 
-> **Status:** Stage 5 complete — streaming Streamlit dev/demo client with multi-thread resume and SQLite persistence is ready. Remaining stages are being built incrementally.
-
----
-
-## Why This Project Exists
-
-Most LLM demos stop at naive retrieve-then-generate scripts trapped inside a prototype UI. **Chandra-Gupta** focuses on the engineering problems that matter in production AI systems:
-
-- **Measured RAG Reliability** — combines multi-format hybrid search (BM25 + FAISS via RRF) with **CRAG** (threshold grading, sentence-strip refinement, query rewriting + Tavily fallback) and **Self-RAG** (retrieval-need gate, grounding check, usefulness check), benchmarked head-to-head against basic RAG.
-- **Unified Durable Memory** — runs a single Dockerized PostgreSQL (`pgvector/pgvector:pg16`) backend with connection pooling for both **short-term thread checkpoints** (`PostgresSaver`) and **long-term cross-thread user memory** (`PostgresStore`) with `is_new` deduplication.
-- **Auditable Safety & Extensibility** — enforces durable `interrupt()`-based human-in-the-loop approvals for risky tool calls and loads external tools dynamically via **MCP** (`stdio` / `streamable_http`).
-- **API-First Service Architecture** — exposes a typed **FastAPI + Server-Sent Events (SSE)** backend with lifespan-managed async pools, OpenAPI docs, and full LangSmith tracing.
+> **Status:** Active development — core LangGraph engine, token streaming, multi-thread resume, SQLite local dev persistence, and Streamlit dev client are implemented.
 
 ---
 
-## Roadmap
+## Core Capabilities
 
-- [x] **Core LangGraph Engine** — stateful graph powered by Google Gemini (`ChatGoogleGenerativeAI`) with `InMemorySaver` persistence
-- [x] **Dev/Demo Client (Streamlit)** — lightweight interactive UI for rapid stage-by-stage testing
-- [x] **Token Streaming** — real-time streaming via LangGraph `stream_mode="messages"`
-- [x] **Multi-Thread & Resume** — create, switch, and resume conversations by `thread_id`
-- [x] **Local Dev Checkpoints (SQLite)** — zero-setup persistence during early local iteration
-- [ ] **Observability (LangSmith)** — structured run names, tags, metadata (`thread_id`, `user_id`), and `@traceable` spans
-- [ ] **Tools & ReAct Loop** — Tavily web search (optional keyless DuckDuckGo fallback) & calculator with live status events
-- [ ] **Advanced RAG (Hybrid + CRAG + Self-RAG)** — multi-format ingestion (`.pdf`, `.txt`, `.md`, `.docx`, web URLs), persisted FAISS + BM25 (`chunks.json`), RRF fusion, threshold grading, sentence-strip refinement, Tavily query-rewrite fallback, retrieval-need gate, `IsSup` grounding check, and `IsUse` usefulness check
-- [ ] **Human-in-the-Loop Approval (`interrupt`)** — pause risky/side-effecting tool calls, inspect JSON args, Approve/Reject, and resume durably via `Command(resume=...)`
-- [ ] **Unified PostgreSQL + Docker** — single pooled `pgvector/pgvector:pg16` backend for `PostgresSaver` checkpoints and `PostgresStore` long-term memory:
-  - *Memory Retrieval (Read-Only Personalisation Flow)*
-  - *Memory Creation & Structured Extraction (Write Flow — `MemoryDecision`)*
-  - *Deduplication Strategy (`is_new` flag + normalized text guard)*
-- [ ] **MCP Integration & Async Engine** — local (`stdio`) and remote (`streamable_http`) MCP servers on a non-blocking async backend
-- [ ] **FastAPI + SSE Serving Layer** — typed REST + streaming API (`/chat/stream`, `/ingest`, `/approvals`, `/memories`, `/tools`, `/health`)
-- [ ] **RAG Evaluation Benchmark (`eval/`)** — reproducible comparison of Basic FAISS vs Hybrid RRF vs CRAG + Self-RAG
-- [ ] **AI Console Frontend (`web/`: Next.js + TypeScript + shadcn/ui)** — thin App Router client over FastAPI SSE with RAG Inspector (`Badge`, `Sheet`/`Collapsible`), HITL Approval Banner (`Alert`/`Card`), Memory Manager, Knowledge Base uploader, and MCP health panel
-- [ ] **Tests, Demo Media & `v1.0.0` Release** — unit + API smoke tests, demo GIF, and final docs
+- **Self-Reflective & Corrective RAG (Hybrid + CRAG + Self-RAG)**
+  - Multi-format ingestion (`.pdf`, `.txt`, `.md`, `.docx`, web URLs) with disk-persisted FAISS + BM25 (`chunks.json`) hybrid search fused via Reciprocal Rank Fusion (RRF).
+  - **CRAG:** relevance scoring against upper/lower thresholds (`Correct` / `Ambiguous` / `Incorrect`), sentence-strip knowledge refinement, query rewriting, and **Tavily** web search fallback.
+  - **Self-RAG:** retrieval-need gate, grounding verification (`IsSup`), and answer usefulness check (`IsUse`) with bounded retries.
+- **YouTube Transcript → Detailed Notes**
+  - Extracts transcripts from YouTube URLs (`watch?v=`, `youtu.be/`, `shorts/`, `embed/`) and generates structured, timestamped Markdown notes using chunked Map-Reduce synthesis (TL;DR, key concepts, section-by-section notes, examples, and review questions), optionally indexed for follow-up RAG Q&A.
+- **Unified Durable Memory (PostgreSQL + Docker)**
+  - Single pooled `pgvector/pgvector:pg16` database backing both short-term thread checkpoints (`PostgresSaver`) and long-term cross-thread user memories (`PostgresStore`) — with SQLite available for zero-Docker local dev.
+  - Separates read-only personalization retrieval, Pydantic structured extraction (`MemoryDecision`), and two-layer `is_new` + normalized text deduplication.
+- **Human-in-the-Loop (HITL) Safety**
+  - Pauses execution via LangGraph `interrupt()` before risky/side-effecting tool calls so users can inspect arguments and **Approve** or **Reject** with durable resume (`Command(resume=...)`).
+- **Dynamic Tooling & MCP Interoperability**
+  - Integrates external tools from local (`stdio`) and remote (`streamable_http`) **Model Context Protocol (MCP)** servers over a non-blocking async backend with graceful fallbacks.
+- **API-First Service & AI Console**
+  - Typed **FastAPI + Server-Sent Events (SSE)** backend with lifespan-managed async pools and OpenAPI docs, paired with a thin **Next.js + TypeScript + shadcn/ui** AI Console (RAG Inspector, HITL approval banner, memory manager, YouTube notes, and MCP status).
+- **Observability & Evaluation**
+  - Structured **LangSmith** tracing (`run_name`, tags, `thread_id`, `user_id`, `@traceable` spans) plus a reproducible `eval/` benchmark comparing Basic FAISS vs Hybrid RRF vs CRAG + Self-RAG.
 
 ---
 
@@ -55,6 +43,7 @@ flowchart LR
     HITL --> Tools["ToolNode"]
     Tools --> Search["Tavily Search (fallback: DDG)"]
     Tools --> Calc["Calculator / Notes"]
+    Tools --> YT["YouTube Transcript -> Notes"]
     Tools --> RAG["Advanced RAG Subgraph (Hybrid + CRAG + Self-RAG)"]
     Tools --> MCP["MCP Servers (stdio / HTTP)"]
     Graph --> PG[("PostgreSQL in Docker (Checkpoints + LTM + Pool)")]
@@ -101,7 +90,7 @@ flowchart TD
 
 ---
 
-## Planned API Surface (Stage 12 — FastAPI + SSE)
+## API Surface (FastAPI + SSE)
 
 | Method & Endpoint | Purpose |
 | :--- | :--- |
@@ -109,73 +98,57 @@ flowchart TD
 | `POST /chat/stream` | Streams SSE events (`token`, `tool_start`, `tool_end`, `rag_meta`, `approval_required`, `done`) |
 | `GET /threads` · `GET /threads/{thread_id}/messages` · `DELETE /threads/{thread_id}` | List, resume, and delete conversation threads |
 | `POST /ingest/file` · `POST /ingest/url` · `GET /threads/{thread_id}/documents` | Ingest `.pdf`/`.txt`/`.md`/`.docx`/URLs and inspect indexed sources |
+| `POST /youtube/notes` | Fetch YouTube transcript, generate timestamped Markdown notes, optionally index for RAG Q&A |
 | `GET /approvals/{thread_id}` · `POST /approvals/{thread_id}/resume` | Inspect paused risky tool calls and resume with Approve/Reject |
 | `GET /memories/{user_id}` · `DELETE /memories/{user_id}/{memory_id}` | Inspect and delete long-term user memories |
 | `GET /tools` | Lists active built-in, RAG, and MCP tools with HITL policy flags |
 
-Interactive OpenAPI docs will be served at `http://localhost:8000/docs`.
+Interactive OpenAPI docs are served at `http://localhost:8000/docs`.
 
 ---
 
-## Evaluation Benchmark (Pending Stage 13)
+## RAG Evaluation Benchmarks
 
-Measured on a curated 20–30 query dataset (`eval/dataset.json`) spanning semantic, exact-keyword, out-of-doc, ambiguous, and non-RAG queries:
+Evaluated on `eval/dataset.json` across semantic, exact-keyword, out-of-doc, ambiguous, and non-RAG queries:
 
 | Pipeline | Faithfulness | Answer Relevance | Retrieval Skip Acc. | Avg Latency | Avg LLM Calls |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Basic FAISS RAG | TBD | TBD | N/A | TBD | TBD |
-| Hybrid RAG (BM25 + FAISS RRF) | TBD | TBD | N/A | TBD | TBD |
-| **Advanced (CRAG + Self-RAG)** | TBD | TBD | TBD | TBD | TBD |
+| Basic FAISS RAG | — | — | N/A | — | — |
+| Hybrid RAG (BM25 + FAISS RRF) | — | — | N/A | — | — |
+| **Advanced (CRAG + Self-RAG)** | — | — | — | — | — |
 
-*(Numbers will be populated strictly from measured `python eval/run_eval.py` runs.)*
+*(Metrics will be updated with measured output from `python eval/run_eval.py`.)*
 
 ---
 
-## Planned Project Structure
+## Project Structure
 
 ```text
 Chandra-Gupta/
-├── api.py                      # FastAPI + SSE HTTP service (primary backend API)
-├── backend.py                  # Engine facade imported by api.py & frontend.py
-├── frontend.py                 # Optional Streamlit dev/demo client
+├── api.py                      # FastAPI + SSE HTTP service
+├── backend.py                  # Public engine facade
+├── frontend.py                 # Lightweight Streamlit dev/demo client
 ├── web/                        # Thin Next.js + TypeScript + shadcn/ui AI Console
-│   ├── src/app/                # App Router pages & layout
-│   ├── src/components/         # chat-stream, rag-inspector, approval-banner, sidebar-panel
-│   ├── src/components/ui/      # shadcn/ui primitives (Badge, Card, Alert, Sheet, Tabs...)
-│   ├── src/lib/api.ts          # Typed REST + SSE stream client talking to FastAPI
-│   └── package.json
 ├── docker-compose.yml          # PostgreSQL container (checkpoints + LTM)
-├── README.md                   # Project documentation
 ├── requirements.txt            # Direct Python dependencies
-├── .gitignore                  # Ignores secrets, venv, runtime data
-├── eval/
-│   ├── dataset.json            # Curated RAG evaluation queries
-│   ├── run_eval.py             # Benchmark runner (Basic vs Hybrid vs CRAG+Self-RAG)
-│   └── results.md              # Generated evaluation metrics table
-├── mcp_servers/
-│   └── math_server.py          # Local stdio MCP server
+├── eval/                       # RAG evaluation dataset & benchmark runner
+├── mcp_servers/                # Local stdio MCP servers
 ├── chandra_gupta/
-│   ├── __init__.py
 │   ├── config.py               # Typed settings loaded from .env
-│   ├── state.py                # LangGraph ChatState definition
-│   ├── message_utils.py        # Stream text normalization & UI formatting
-│   ├── db.py                   # Local SQLite dev checkpointer & metadata
+│   ├── state.py                # LangGraph ChatState schema
+│   ├── message_utils.py        # Text normalization & UI message formatting
+│   ├── db.py                   # SQLite local dev checkpointer & thread metadata
 │   ├── observability.py        # LangSmith run config, tags, metadata
-│   ├── tools.py                # Built-in @tool definitions & RISKY_TOOLS policy
-│   ├── rag.py                  # Multi-format loaders, FAISS + BM25 hybrid search
-│   ├── rag_graph.py            # CRAG + Self-RAG LangGraph subgraph
+│   ├── tools.py                # Built-in tools & HITL policy set
+│   ├── rag.py                  # Multi-format loaders & BM25+FAISS hybrid search
+│   ├── rag_graph.py            # CRAG + Self-RAG subgraph
+│   ├── youtube.py              # YouTube transcript fetch & map-reduce notes
 │   ├── hitl.py                 # Approval routing & interrupt/resume helpers
-│   ├── memory.py               # Unified PostgresSaver + PostgresStore LTM (is_new dedup)
+│   ├── memory.py               # Pooled PostgresSaver + PostgresStore LTM
 │   ├── async_runner.py         # Dedicated asyncio event-loop bridge
 │   ├── mcp_client.py           # MultiServerMCPClient loader with fallback
 │   └── graph.py                # Main StateGraph builder & compiler
-└── tests/
-    ├── test_message_utils.py
-    ├── test_tools.py
-    ├── test_rag_hybrid.py
-    ├── test_hitl.py
-    ├── test_memory.py
-    └── test_api.py
+└── tests/                      # Unit & API smoke tests
 ```
 
 ---
@@ -188,8 +161,9 @@ Chandra-Gupta/
 | API & Streaming | FastAPI, Uvicorn, Server-Sent Events (SSE) |
 | Orchestration | LangGraph 1.x (`StateGraph`, subgraphs, `interrupt`, `Command`, `PostgresSaver`, `PostgresStore`) |
 | LLM & Embeddings | Google Gemini (`langchain-google-genai`) |
-| Persistence | PostgreSQL 16 in Docker (`pgvector/pgvector:pg16`, `psycopg[binary,pool]`, `langgraph-checkpoint-postgres`) + optional local SQLite dev mode |
-| Advanced RAG | `pypdf`, `docx2txt`, `beautifulsoup4`, `langchain-text-splitters`, `rank-bm25`, FAISS (`faiss-cpu`), `langchain-tavily` (CRAG + Self-RAG) |
+| Persistence | PostgreSQL 16 in Docker (`pgvector/pgvector:pg16`, `psycopg[binary,pool]`, `langgraph-checkpoint-postgres`) + SQLite local dev mode |
+| Advanced RAG | `pypdf`, `docx2txt`, `beautifulsoup4`, `langchain-text-splitters`, `rank-bm25`, FAISS (`faiss-cpu`), `langchain-tavily` |
+| YouTube Notes | `youtube-transcript-api` + chunked map-reduce synthesis |
 | Protocol | Model Context Protocol (`langchain-mcp-adapters`, `fastmcp`) |
 | Observability & Evals | LangSmith + custom `eval/` benchmark suite |
 | Dev/Demo UI | Streamlit *(optional thin client)* |
@@ -198,29 +172,17 @@ Chandra-Gupta/
 
 ## Getting Started
 
-### 1. Clone the repository
+### 1. Clone & activate virtual environment
 
 ```powershell
 git clone https://github.com/Sourabh24101232/Chandra-Gupta.git
 cd Chandra-Gupta
-```
-
-### 2. Create & activate a virtual environment
-
-```powershell
 python -m venv botenv
 .\botenv\Scripts\Activate.ps1
-```
-
-### 3. Install dependencies
-
-```powershell
 pip install -r requirements.txt
 ```
 
-### 4. Configure environment variables
-
-Create a `.env` file in the project root:
+### 2. Configure `.env`
 
 ```env
 # Google Gemini (required)
@@ -228,65 +190,51 @@ GOOGLE_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-2.5-flash
 GEMINI_EMBEDDING_MODEL=text-embedding-004
 
-# Tavily web search for tools & CRAG fallback (Stage 7/8)
-TAVILY_API_KEY=your_tavily_api_key_here
+# Tavily web search (optional — enables CRAG web fallback)
+TAVILY_API_KEY=
 
 # LangSmith observability (optional)
 LANGSMITH_TRACING=false
 LANGSMITH_API_KEY=
 LANGSMITH_PROJECT=chandra-gupta
 
-# Unified PostgreSQL backend in Docker (Stage 10)
+# Unified PostgreSQL backend in Docker (optional — SQLite used for local dev)
 POSTGRES_DB=chandra_gupta
 POSTGRES_USER=chandra
 POSTGRES_PASSWORD=your_local_password_here
 POSTGRES_URI=postgresql://chandra:your_local_password_here@localhost:5432/chandra_gupta
 ENABLE_LONG_TERM_MEMORY=true
 
-# Remote MCP server URL (optional)
+# Remote MCP server URL & CORS (optional)
 MCP_EXPENSE_URL=
-
-# FastAPI CORS origins (Stage 12)
 API_ALLOWED_ORIGINS=http://localhost:8501,http://localhost:3000
 ```
 
-> Never commit `.env` or runtime data inside `data/` — both are excluded by `.gitignore`.
+> Never commit `.env`, `web/.env.local`, or runtime files inside `data/`.
 
-### 5. Start PostgreSQL with Docker (Stage 10+)
+### 3. Run
 
 ```powershell
+# Start PostgreSQL (when using Postgres checkpoints / LTM)
 docker compose up -d
-docker compose ps
-```
 
-### 6. Run the Backend, Frontend & Demo Client
-
-```powershell
-# Primary API service (Stage 12+) -> http://localhost:8000/docs
+# Start the FastAPI + SSE service -> http://localhost:8000/docs
 uvicorn api:app --reload
 
-# Next.js + TypeScript + shadcn/ui AI Console (Stage 14+) -> http://localhost:3000
+# Start the Next.js + shadcn/ui console -> http://localhost:3000
 cd web
 npm install
 npm run dev
 
-# Optional Streamlit dev/demo client (Stages 2-11)
+# Or run the lightweight Streamlit dev/demo client
 streamlit run frontend.py
 ```
 
-For `web/`, create `web/.env.local`:
-
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
-
----
-
-## Running Tests & Evaluations
+### 4. Tests & Evaluations
 
 ```powershell
-pytest                  # Unit & API smoke tests (Stage 15+)
-python eval/run_eval.py # RAG benchmark suite (Stage 13+)
+pytest
+python eval/run_eval.py
 ```
 
 ---
