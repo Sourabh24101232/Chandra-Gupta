@@ -1,7 +1,8 @@
-"""Public backend facade for Chandra-Gupta (Stage 8)."""
+"""Public backend facade for Chandra-Gupta (Stage 9)."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -19,16 +20,20 @@ from chandra_gupta.db import (
     delete_thread,
     get_sqlite_connection,
     init_metadata_tables,
+    list_thread_documents,
     list_threads,
+    save_document_record,
     upsert_thread,
 )
-from chandra_gupta.graph import build_graph
+from chandra_gupta.graph import build_graph, create_llm
 from chandra_gupta.message_utils import (
     extract_text,
     format_messages_for_ui,
     make_thread_title,
 )
 from chandra_gupta.observability import build_run_config, is_tracing_enabled
+from chandra_gupta.rag import delete_thread_vector_store, ingest_file, ingest_url
+from chandra_gupta.rag_graph import build_rag_tool
 from chandra_gupta.summarizer import estimate_tokens
 from chandra_gupta.tools import get_builtin_tools, get_search_backend_name
 
@@ -55,7 +60,8 @@ def _ensure_initialized() -> None:
     if _checkpointer is None:
         _checkpointer = create_checkpointer(_db_conn)
     if _tools is None:
-        _tools = get_builtin_tools()
+        llm = create_llm()
+        _tools = [*get_builtin_tools(), build_rag_tool(llm)]
     if _chatbot is None:
         _chatbot = build_graph(checkpointer=_checkpointer, tools=_tools)
 
@@ -75,7 +81,7 @@ def get_tracing_status() -> dict[str, str | bool]:
 
 
 def get_tools_summary() -> list[dict[str, str]]:
-    """Return safe display metadata for active built-in tools."""
+    """Return safe display metadata for active tools."""
     active = _tools if _tools is not None else get_builtin_tools()
     search_backend = get_search_backend_name()
     summary: list[dict[str, str]] = []
@@ -127,9 +133,11 @@ def list_all_threads() -> list[dict[str, str]]:
 
 
 def remove_thread(thread_id: str) -> None:
-    """Delete a thread and all of its SQLite checkpoints."""
+    """Delete a thread, its SQLite records, checkpoints, and vector store."""
     _ensure_initialized()
-    delete_thread(_db_conn, _checkpointer, str(thread_id))
+    tid = str(thread_id)
+    delete_thread(_db_conn, _checkpointer, tid)
+    delete_thread_vector_store(tid)
 
 
 def get_thread_messages(thread_id: str) -> list[dict[str, str]]:
@@ -139,6 +147,36 @@ def get_thread_messages(thread_id: str) -> list[dict[str, str]]:
     )
     messages = state.values.get("messages", []) if state and state.values else []
     return format_messages_for_ui(messages)
+
+
+def ingest_uploaded_file(
+    file_bytes: bytes,
+    filename: str,
+    thread_id: str,
+) -> dict[str, Any]:
+    """Ingest an uploaded document and persist metadata in SQLite."""
+    _ensure_initialized()
+    tid = str(thread_id)
+    summary = ingest_file(file_bytes, thread_id=tid, filename=filename)
+    upsert_thread(_db_conn, tid)
+    save_document_record(_db_conn, thread_id=tid, **summary)
+    return summary
+
+
+def ingest_web_url(url: str, thread_id: str) -> dict[str, Any]:
+    """Fetch, validate, index a public web URL, and persist metadata in SQLite."""
+    _ensure_initialized()
+    tid = str(thread_id)
+    summary = ingest_url(url, thread_id=tid)
+    upsert_thread(_db_conn, tid)
+    save_document_record(_db_conn, thread_id=tid, **summary)
+    return summary
+
+
+def get_thread_documents(thread_id: str) -> list[dict[str, Any]]:
+    """Return indexed knowledge sources for `thread_id`."""
+    _ensure_initialized()
+    return list_thread_documents(_db_conn, str(thread_id))
 
 
 def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
@@ -158,16 +196,31 @@ def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
     return extract_text(last_message.content)
 
 
+def _parse_rag_meta(content: Any) -> dict[str, Any] | None:
+    """Extract structured RAG verification metadata from rag_tool's ToolMessage."""
+    if isinstance(content, dict) and "verdict" in content:
+        return content
+    if isinstance(content, str):
+        try:
+            parsed = json.loads(content)
+            if isinstance(parsed, dict) and "verdict" in parsed:
+                return parsed
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
 def stream_chat_events(
     user_text: str,
     thread_id: str = "default-thread",
-) -> Iterator[tuple[str, str]]:
+) -> Iterator[tuple[str, Any]]:
     """Yield UI-agnostic `(event_type, value)` tuples for one user turn.
 
     Event types:
-        - ("tool_start", tool_name): emitted when `chat_node` requests a tool call
-        - ("tool_end", tool_name): emitted when `ToolNode` returns a ToolMessage
-        - ("token", text): emitted for non-empty assistant text from `chat_node`
+        - ("tool_start", tool_name)
+        - ("tool_end", tool_name)
+        - ("rag_meta", metadata_dict)
+        - ("token", text)
     """
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
@@ -187,13 +240,16 @@ def stream_chat_events(
 
         if isinstance(message_chunk, ToolMessage):
             tool_name = getattr(message_chunk, "name", None) or "tool"
+            if tool_name == "rag_tool":
+                rag_meta = _parse_rag_meta(message_chunk.content)
+                if rag_meta is not None:
+                    yield ("rag_meta", rag_meta)
             yield ("tool_end", tool_name)
             continue
 
         if node_name != "chat_node":
             continue
 
-        # Detect requested tool names before ToolNode finishes executing.
         for tc in getattr(message_chunk, "tool_call_chunks", None) or []:
             tc_name = tc.get("name")
             tc_id = tc.get("id") or tc_name
@@ -217,9 +273,12 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
 __all__ = [
     "get_chatbot",
     "get_thread_context_info",
+    "get_thread_documents",
     "get_thread_messages",
     "get_tools_summary",
     "get_tracing_status",
+    "ingest_uploaded_file",
+    "ingest_web_url",
     "invoke_chat",
     "list_all_threads",
     "new_thread_id",
@@ -227,9 +286,3 @@ __all__ = [
     "stream_chat",
     "stream_chat_events",
 ]
-
-
-if __name__ == "__main__":
-    print("=== Stage 8 Tool-Enabled ReAct Check ===")
-    print("Tools:", [t["name"] for t in get_tools_summary()])
-    print("Answer:", invoke_chat("What is 18432 divided by 96?", thread_id="t-calc"))

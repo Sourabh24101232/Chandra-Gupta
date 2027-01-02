@@ -1,10 +1,11 @@
-"""SQLite connection, checkpointer, and thread metadata helpers (Stage 5)."""
+"""SQLite connection, checkpointer, and thread/document metadata helpers."""
 
 from __future__ import annotations
 
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
@@ -33,6 +34,20 @@ def init_metadata_tables(conn: sqlite3.Connection) -> None:
             title TEXT NOT NULL,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thread_id TEXT NOT NULL,
+            source_name TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            item_count INTEGER NOT NULL,
+            chunk_count INTEGER NOT NULL,
+            store_dir TEXT NOT NULL,
+            created_at TEXT NOT NULL
         );
         """
     )
@@ -92,13 +107,62 @@ def list_threads(conn: sqlite3.Connection) -> list[dict[str, str]]:
     return [dict(row) for row in rows]
 
 
+def save_document_record(
+    conn: sqlite3.Connection,
+    *,
+    thread_id: str,
+    source_name: str,
+    source_type: str,
+    item_count: int,
+    chunk_count: int,
+    store_dir: str,
+) -> None:
+    """Record an ingested knowledge source linked to `thread_id`."""
+    conn.execute(
+        """
+        INSERT INTO documents (
+            thread_id, source_name, source_type, item_count, chunk_count, store_dir, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(thread_id),
+            source_name,
+            source_type,
+            int(item_count),
+            int(chunk_count),
+            store_dir,
+            _utc_now_iso(),
+        ),
+    )
+    conn.commit()
+
+
+def list_thread_documents(
+    conn: sqlite3.Connection,
+    thread_id: str,
+) -> list[dict[str, Any]]:
+    """Return indexed knowledge sources for `thread_id` ordered newest first."""
+    rows = conn.execute(
+        """
+        SELECT id, thread_id, source_name, source_type, item_count, chunk_count, store_dir, created_at
+        FROM documents
+        WHERE thread_id = ?
+        ORDER BY id DESC
+        """,
+        (str(thread_id),),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def delete_thread(
     conn: sqlite3.Connection,
     checkpointer: SqliteSaver,
     thread_id: str,
 ) -> None:
-    """Delete a thread's metadata row and all LangGraph checkpoints."""
+    """Delete a thread's metadata, document rows, and all LangGraph checkpoints."""
     tid = str(thread_id)
+    conn.execute("DELETE FROM documents WHERE thread_id = ?", (tid,))
     conn.execute("DELETE FROM threads WHERE thread_id = ?", (tid,))
     conn.commit()
 

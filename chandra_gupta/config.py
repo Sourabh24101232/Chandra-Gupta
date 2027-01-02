@@ -31,6 +31,11 @@ class Settings:
     summary_trigger_messages: int
     summary_trigger_tokens: int
     keep_recent_messages: int
+    rag_upper_threshold: float
+    rag_lower_threshold: float
+    rag_max_retries: int
+    rag_chunk_size: int
+    rag_chunk_overlap: int
     tavily_api_key: str = field(repr=False)
     mcp_expense_url: str
 
@@ -64,6 +69,11 @@ def load_settings() -> Settings:
         summary_trigger_messages=int(os.getenv("SUMMARY_TRIGGER_MESSAGES", "12")),
         summary_trigger_tokens=int(os.getenv("SUMMARY_TRIGGER_TOKENS", "3000")),
         keep_recent_messages=int(os.getenv("KEEP_RECENT_MESSAGES", "6")),
+        rag_upper_threshold=float(os.getenv("RAG_UPPER_THRESHOLD", "0.7")),
+        rag_lower_threshold=float(os.getenv("RAG_LOWER_THRESHOLD", "0.3")),
+        rag_max_retries=int(os.getenv("RAG_MAX_RETRIES", "1")),
+        rag_chunk_size=int(os.getenv("RAG_CHUNK_SIZE", "1000")),
+        rag_chunk_overlap=int(os.getenv("RAG_CHUNK_OVERLAP", "200")),
         tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
         mcp_expense_url=os.getenv("MCP_EXPENSE_URL", "").strip(),
     )

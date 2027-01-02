@@ -18,3 +18,11 @@ aiosqlite>=0.20.0
 langchain-tavily>=0.1.0
 langchain-community>=0.3.0
 ddgs>=7.0.0
+
+# Advanced RAG: Hybrid + CRAG + Self-RAG (Stage 9)
+langchain-text-splitters>=1.1.0
+pypdf>=5.0.0
+docx2txt>=0.8
+beautifulsoup4>=4.12.0
+rank-bm25>=0.2.2
+faiss-cpu>=1.9.0

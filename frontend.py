@@ -1,4 +1,4 @@
-"""Tool-enabled Streamlit dev/demo client for Chandra-Gupta (Stage 8)."""
+"""Advanced RAG Streamlit dev/demo client for Chandra-Gupta (Stage 9)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,12 @@ import streamlit as st
 
 from backend import (
     get_thread_context_info,
+    get_thread_documents,
     get_thread_messages,
     get_tools_summary,
     get_tracing_status,
+    ingest_uploaded_file,
+    ingest_web_url,
     list_all_threads,
     new_thread_id,
     remove_thread,
@@ -29,6 +32,28 @@ def switch_thread(thread_id: str) -> None:
     st.session_state["message_history"] = get_thread_messages(thread_id)
 
 
+def render_rag_meta(meta: dict) -> None:
+    """Render compact CRAG + Self-RAG verification details."""
+    with st.expander("RAG Verification Details", expanded=False):
+        st.markdown(
+            f"**CRAG Verdict:** `{meta.get('verdict', 'unknown')}` · "
+            f"**Web Fallback:** `{'Yes' if meta.get('used_web_fallback') else 'No'}` · "
+            f"**Grounding (IsSup):** `{meta.get('grounding', 'n/a')}` · "
+            f"**Useful (IsUse):** `{meta.get('useful', 'n/a')}`"
+        )
+        sources = meta.get("sources") or []
+        if sources:
+            st.markdown("**Sources:**")
+            for src in sources:
+                page = f" (p. {src['page']})" if "page" in src else ""
+                st.markdown(
+                    f"- `{src.get('source_type', 'doc').upper()}` — `{src.get('source', '')}`{page}"
+                )
+        notes = meta.get("trace_notes") or []
+        if notes:
+            st.caption(" · ".join(notes))
+
+
 # ------------------------------ Session Setup --------------------------------
 st.set_page_config(page_title="Chandra-Gupta", page_icon="💬", layout="centered")
 
@@ -37,6 +62,9 @@ if "thread_id" not in st.session_state:
 
 if "message_history" not in st.session_state:
     st.session_state["message_history"] = []
+
+if "indexed_keys" not in st.session_state:
+    st.session_state["indexed_keys"] = set()
 
 active_thread_id: str = st.session_state["thread_id"]
 
@@ -83,6 +111,67 @@ if st.sidebar.button("➕ New Chat", use_container_width=True):
     reset_chat()
     st.rerun()
 
+# ------------------------------ Knowledge Base -------------------------------
+st.sidebar.divider()
+st.sidebar.subheader("Knowledge Base (RAG)")
+
+uploaded = st.sidebar.file_uploader(
+    "Upload document",
+    type=["pdf", "txt", "md", "docx"],
+    key=f"uploader-{active_thread_id}",
+)
+if uploaded is not None:
+    dedup_key = f"{active_thread_id}:{uploaded.name}:{uploaded.size}"
+    if dedup_key not in st.session_state["indexed_keys"]:
+        with st.sidebar.status(f"Indexing `{uploaded.name}` …", expanded=True) as box:
+            try:
+                summary = ingest_uploaded_file(
+                    uploaded.getvalue(),
+                    filename=uploaded.name,
+                    thread_id=active_thread_id,
+                )
+            except Exception as exc:
+                box.update(label="Indexing failed", state="error", expanded=True)
+                st.sidebar.error(str(exc))
+            else:
+                st.session_state["indexed_keys"].add(dedup_key)
+                box.update(
+                    label=f"✅ Indexed {summary['chunk_count']} chunks",
+                    state="complete",
+                    expanded=False,
+                )
+
+with st.sidebar.form(key=f"url-form-{active_thread_id}", clear_on_submit=True):
+    url_input = st.text_input("Add Web URL", placeholder="https://example.com/docs")
+    add_url = st.form_submit_button("Add URL", use_container_width=True)
+    if add_url and url_input.strip():
+        with st.status("Fetching & indexing URL …", expanded=True) as box:
+            try:
+                summary = ingest_web_url(url_input.strip(), thread_id=active_thread_id)
+            except Exception as exc:
+                box.update(label="URL ingestion failed", state="error", expanded=True)
+                st.error(str(exc))
+            else:
+                box.update(
+                    label=f"✅ Indexed {summary['chunk_count']} chunks",
+                    state="complete",
+                    expanded=False,
+                )
+
+try:
+    thread_docs = get_thread_documents(active_thread_id)
+except Exception:
+    thread_docs = []
+
+if thread_docs:
+    for doc in thread_docs:
+        st.sidebar.caption(
+            f"`{doc['source_type'].upper()}` {doc['source_name']} ({doc['chunk_count']} chunks)"
+        )
+else:
+    st.sidebar.caption("No documents indexed for this chat.")
+
+# ------------------------------ Conversations --------------------------------
 st.sidebar.divider()
 st.sidebar.subheader("My Conversations")
 
@@ -112,13 +201,13 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption(
-    "Stage 8 — Tool-Enabled ReAct Dev/Demo Client (LangGraph + Gemini + LangSmith)"
-)
+st.caption("Stage 9 — Advanced RAG (CRAG + Self-RAG) Dev/Demo Client")
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
+        if message.get("rag_meta"):
+            render_rag_meta(message["rag_meta"])
 
 user_input = st.chat_input("Ask Chandra-Gupta anything...")
 
@@ -128,7 +217,7 @@ if user_input:
         st.markdown(user_input)
 
     with st.chat_message("assistant"):
-        status_holder: dict = {"box": None}
+        status_holder: dict = {"box": None, "rag_meta": None}
 
         def token_generator():
             for event_type, value in stream_chat_events(
@@ -145,6 +234,8 @@ if user_input:
                 elif event_type == "tool_end":
                     if status_holder["box"] is not None:
                         status_holder["box"].write(f"Finished `{value}`")
+                elif event_type == "rag_meta":
+                    status_holder["rag_meta"] = value
                 elif event_type == "token":
                     yield value
 
@@ -161,8 +252,11 @@ if user_input:
                 status_holder["box"].update(
                     label="✅ Tool finished", state="complete", expanded=False
                 )
+            if status_holder["rag_meta"] is not None:
+                render_rag_meta(status_holder["rag_meta"])
             reply_text = reply if isinstance(reply, str) else "".join(reply)
             if reply_text:
-                st.session_state["message_history"].append(
-                    {"role": "assistant", "content": reply_text}
-                )
+                entry = {"role": "assistant", "content": reply_text}
+                if status_holder["rag_meta"] is not None:
+                    entry["rag_meta"] = status_holder["rag_meta"]
+                st.session_state["message_history"].append(entry)

@@ -1,4 +1,4 @@
-"""LangGraph workflow definition for Chandra-Gupta (Stage 8: ReAct tools)."""
+"""LangGraph workflow definition for Chandra-Gupta (Stage 9: Advanced RAG)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
 from chandra_gupta.config import settings
+from chandra_gupta.rag_graph import build_rag_tool
 from chandra_gupta.state import ChatState
 from chandra_gupta.summarizer import (
     build_prompt_messages,
@@ -22,9 +23,10 @@ from chandra_gupta.tools import get_builtin_tools
 
 SYSTEM_PROMPT = (
     "You are Chandra-Gupta, a concise, accurate AI engineering assistant. "
-    "Answer directly when you already know the answer. "
-    "Use the calculator tool for exact arithmetic and the web search tool "
-    "only for up-to-date or external facts."
+    "Answer directly for simple greetings or general knowledge you are sure about. "
+    "For questions about uploaded documents or indexed web pages in this chat, call `rag_tool` "
+    "and present its verified answer along with any cited sources. "
+    "Use `calculator` for exact arithmetic and the web search tool for fresh external facts."
 )
 
 
@@ -54,13 +56,13 @@ def build_graph(
     checkpointer: BaseCheckpointSaver | None = None,
     tools: list[BaseTool] | None = None,
 ) -> CompiledStateGraph:
-    """Build and compile the ReAct StateGraph with rolling summarization.
-
-    Flow:
-        START -> chat_node -> (tools -> chat_node | summarize_node -> END | END)
-    """
+    """Build and compile the ReAct StateGraph with Advanced RAG & summarization."""
     llm = create_llm()
-    active_tools = list(tools) if tools is not None else get_builtin_tools()
+    if tools is not None:
+        active_tools = list(tools)
+    else:
+        active_tools = [*get_builtin_tools(), build_rag_tool(llm)]
+
     # Keep unbound `llm` for summarize_node so it never emits tool calls.
     llm_with_tools = llm.bind_tools(active_tools) if active_tools else llm
 
