@@ -1,4 +1,4 @@
-"""Public backend facade for Chandra-Gupta (Stage 9)."""
+"""Public backend facade for Chandra-Gupta (Stage 10)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+from langchain_core.documents import Document
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
@@ -32,26 +33,54 @@ from chandra_gupta.message_utils import (
     make_thread_title,
 )
 from chandra_gupta.observability import build_run_config, is_tracing_enabled
-from chandra_gupta.rag import delete_thread_vector_store, ingest_file, ingest_url
+from chandra_gupta.rag import (
+    delete_thread_vector_store,
+    ingest_documents,
+    ingest_file,
+    ingest_url,
+)
 from chandra_gupta.rag_graph import build_rag_tool
 from chandra_gupta.summarizer import estimate_tokens
 from chandra_gupta.tools import get_builtin_tools, get_search_backend_name
+from chandra_gupta.youtube import NoteStyle, build_youtube_notes_tool, generate_notes
 
-# Lazy-initialized SQLite connection, checkpointer, tools, and compiled graph.
+# Lazy-initialized SQLite connection, checkpointer, LLM, tools, and graph.
 _db_conn = None
 _checkpointer = None
+_llm = None
 _tools = None
 _chatbot = None
 
 
+def _index_docs_for_thread(
+    docs: list[Document],
+    *,
+    thread_id: str,
+    source_name: str,
+    source_type: str,
+) -> dict[str, Any]:
+    """Shared callback that indexes docs into Hybrid RAG and records metadata."""
+    tid = str(thread_id)
+    summary = ingest_documents(
+        docs,
+        thread_id=tid,
+        source_name=source_name,
+        source_type=source_type,
+    )
+    upsert_thread(_db_conn, tid)
+    save_document_record(_db_conn, thread_id=tid, **summary)
+    return summary
+
+
 def _ensure_initialized() -> None:
     """Initialize SQLite connection, metadata schema, checkpointer, tools, and graph."""
-    global _db_conn, _checkpointer, _tools, _chatbot
+    global _db_conn, _checkpointer, _llm, _tools, _chatbot
     if (
         _chatbot is not None
         and _db_conn is not None
         and _checkpointer is not None
         and _tools is not None
+        and _llm is not None
     ):
         return
     if _db_conn is None:
@@ -59,9 +88,17 @@ def _ensure_initialized() -> None:
         init_metadata_tables(_db_conn)
     if _checkpointer is None:
         _checkpointer = create_checkpointer(_db_conn)
+    if _llm is None:
+        _llm = create_llm()
     if _tools is None:
-        llm = create_llm()
-        _tools = [*get_builtin_tools(), build_rag_tool(llm)]
+        _tools = [
+            *get_builtin_tools(),
+            build_rag_tool(_llm),
+            build_youtube_notes_tool(
+                _llm,
+                index_transcript_callback=_index_docs_for_thread,
+            ),
+        ]
     if _chatbot is None:
         _chatbot = build_graph(checkpointer=_checkpointer, tools=_tools)
 
@@ -173,6 +210,48 @@ def ingest_web_url(url: str, thread_id: str) -> dict[str, Any]:
     return summary
 
 
+def generate_youtube_notes(
+    url: str,
+    thread_id: str,
+    *,
+    index_for_qa: bool = True,
+    style: NoteStyle = "detailed",
+) -> dict[str, Any]:
+    """Generate detailed YouTube notes and optionally index transcript for RAG Q&A."""
+    _ensure_initialized()
+    tid = str(thread_id)
+    config = build_run_config(
+        tid,
+        run_name="youtube_notes",
+        tags=["chandra-gupta", "youtube", style],
+    )
+    result = generate_notes(url, _llm, style=style, config=config)
+
+    indexed_summary = None
+    if index_for_qa:
+        doc = Document(
+            page_content=result["transcript_text"],
+            metadata={
+                "source": result["url"],
+                "source_type": "youtube",
+                "video_id": result["video_id"],
+            },
+        )
+        indexed_summary = _index_docs_for_thread(
+            [doc],
+            thread_id=tid,
+            source_name=f"youtube:{result['video_id']}",
+            source_type="youtube",
+        )
+        upsert_thread(_db_conn, tid, title=make_thread_title(f"YouTube: {result['video_id']}"))
+
+    return {
+        **result,
+        "indexed_for_qa": indexed_summary is not None,
+        "indexed_chunks": indexed_summary["chunk_count"] if indexed_summary else 0,
+    }
+
+
 def get_thread_documents(thread_id: str) -> list[dict[str, Any]]:
     """Return indexed knowledge sources for `thread_id`."""
     _ensure_initialized()
@@ -271,6 +350,7 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
 
 
 __all__ = [
+    "generate_youtube_notes",
     "get_chatbot",
     "get_thread_context_info",
     "get_thread_documents",

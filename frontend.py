@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from backend import (
+    generate_youtube_notes,
     get_thread_context_info,
     get_thread_documents,
     get_thread_messages,
@@ -65,6 +66,9 @@ if "message_history" not in st.session_state:
 
 if "indexed_keys" not in st.session_state:
     st.session_state["indexed_keys"] = set()
+
+if "latest_yt_notes" not in st.session_state:
+    st.session_state["latest_yt_notes"] = None
 
 active_thread_id: str = st.session_state["thread_id"]
 
@@ -171,6 +175,57 @@ if thread_docs:
 else:
     st.sidebar.caption("No documents indexed for this chat.")
 
+# ------------------------------ YouTube Notes --------------------------------
+st.sidebar.divider()
+st.sidebar.subheader("YouTube Notes")
+
+with st.sidebar.form(key=f"yt-form-{active_thread_id}", clear_on_submit=True):
+    yt_url = st.text_input("YouTube URL", placeholder="https://youtu.be/...")
+    yt_style = st.selectbox(
+        "Note style",
+        options=["detailed", "exam_prep", "executive"],
+        index=0,
+    )
+    yt_index = st.checkbox("Index for Follow-up Q&A", value=True)
+    gen_yt = st.form_submit_button("Generate Notes", use_container_width=True)
+    if gen_yt and yt_url.strip():
+        with st.status("Fetching transcript & generating notes …", expanded=True) as box:
+            try:
+                notes_res = generate_youtube_notes(
+                    yt_url.strip(),
+                    thread_id=active_thread_id,
+                    index_for_qa=yt_index,
+                    style=yt_style,
+                )
+            except Exception as exc:
+                box.update(label="YouTube notes failed", state="error", expanded=True)
+                st.error(str(exc))
+            else:
+                st.session_state["latest_yt_notes"] = notes_res
+                st.session_state["message_history"].append(
+                    {"role": "assistant", "content": notes_res["notes_markdown"]}
+                )
+                extra = (
+                    f" · Indexed {notes_res['indexed_chunks']} chunks"
+                    if notes_res["indexed_for_qa"]
+                    else ""
+                )
+                box.update(
+                    label=f"✅ Notes ready ({notes_res['duration_label']}{extra})",
+                    state="complete",
+                    expanded=False,
+                )
+
+if st.session_state.get("latest_yt_notes"):
+    yt_data = st.session_state["latest_yt_notes"]
+    st.sidebar.download_button(
+        label=f"⬇️ Download {yt_data['video_id']}_notes.md",
+        data=yt_data["notes_markdown"],
+        file_name=f"{yt_data['video_id']}_notes.md",
+        mime="text/markdown",
+        use_container_width=True,
+    )
+
 # ------------------------------ Conversations --------------------------------
 st.sidebar.divider()
 st.sidebar.subheader("My Conversations")
@@ -201,7 +256,7 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption("Stage 9 — Advanced RAG (CRAG + Self-RAG) Dev/Demo Client")
+st.caption("Stage 10 — YouTube Notes + Advanced RAG Dev/Demo Client")
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):

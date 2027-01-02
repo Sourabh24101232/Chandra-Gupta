@@ -13,6 +13,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Load .env before any LangChain/LangSmith objects are constructed.
 load_dotenv(PROJECT_ROOT / ".env")
 
+# Silence WebBaseLoader warning and identify outbound HTTP requests cleanly.
+os.environ.setdefault("USER_AGENT", "Chandra-Gupta/1.0")
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -55,9 +58,9 @@ def load_settings() -> Settings:
     data_dir = PROJECT_ROOT / "data"
     return Settings(
         google_api_key=os.getenv("GOOGLE_API_KEY", "").strip(),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
         embedding_model=os.getenv(
-            "GEMINI_EMBEDDING_MODEL", "text-embedding-004"
+            "GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"
         ).strip(),
         data_dir=data_dir,
         db_path=data_dir / "chandra_gupta.db",
