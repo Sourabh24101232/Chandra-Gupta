@@ -66,7 +66,8 @@ def _as_tuple(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
 
 def load_settings() -> Settings:
     """Build a Settings instance from the current environment."""
-    data_dir = REPO_ROOT / "data"
+    raw_data_dir = os.getenv("DATA_DIR", "").strip()
+    data_dir = Path(raw_data_dir) if raw_data_dir else (REPO_ROOT / "data")
     return Settings(
         google_api_key=os.getenv("GOOGLE_API_KEY", "").strip(),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
