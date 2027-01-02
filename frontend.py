@@ -6,6 +6,7 @@ import streamlit as st
 
 from backend import (
     get_thread_messages,
+    get_tracing_status,
     list_all_threads,
     new_thread_id,
     remove_thread,
@@ -48,6 +49,12 @@ except Exception as exc:
 st.sidebar.title("Chandra-Gupta")
 st.sidebar.caption(f"Active: `{active_thread_id[:8]}`")
 
+tracing = get_tracing_status()
+if tracing["enabled"]:
+    st.sidebar.caption(f"Tracing: ON (`{tracing['project']}`)")
+else:
+    st.sidebar.caption("Tracing: OFF")
+
 if st.sidebar.button("➕ New Chat", use_container_width=True):
     reset_chat()
     st.rerun()
@@ -81,7 +88,7 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption("Stage 5 — SQLite-Persisted Dev/Demo Client (LangGraph + Google Gemini)")
+st.caption("Stage 6 — Observable Dev/Demo Client (LangGraph + Gemini + LangSmith)")
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):

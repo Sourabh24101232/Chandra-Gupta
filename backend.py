@@ -1,4 +1,4 @@
-"""Public backend facade for Chandra-Gupta (Stage 5)."""
+"""Public backend facade for Chandra-Gupta (Stage 6)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
+from chandra_gupta.config import settings
 from chandra_gupta.db import (
     create_checkpointer,
     delete_thread,
@@ -21,6 +22,7 @@ from chandra_gupta.message_utils import (
     format_messages_for_ui,
     make_thread_title,
 )
+from chandra_gupta.observability import build_run_config, is_tracing_enabled
 
 # Lazy-initialized SQLite connection, checkpointer, and compiled graph.
 _db_conn = None
@@ -46,6 +48,14 @@ def get_chatbot():
     """Return the singleton compiled LangGraph chatbot."""
     _ensure_initialized()
     return _chatbot
+
+
+def get_tracing_status() -> dict[str, str | bool]:
+    """Return safe LangSmith tracing status (never exposes the API key)."""
+    return {
+        "enabled": is_tracing_enabled(),
+        "project": settings.langsmith_project,
+    }
 
 
 def _record_user_turn(thread_id: str, user_text: str) -> None:
@@ -79,7 +89,7 @@ def remove_thread(thread_id: str) -> None:
 def get_thread_messages(thread_id: str) -> list[dict[str, str]]:
     """Load and format persisted messages for a thread from SQLite checkpoints."""
     state = get_chatbot().get_state(
-        config={"configurable": {"thread_id": str(thread_id)}}
+        build_run_config(thread_id, run_name="load_thread")
     )
     messages = state.values.get("messages", []) if state and state.values else []
     return format_messages_for_ui(messages)
@@ -89,7 +99,11 @@ def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
     """Send one user message on `thread_id` and return the assistant reply."""
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
-    config = {"configurable": {"thread_id": tid}}
+    config = build_run_config(
+        tid,
+        run_name="chat_turn",
+        tags=["chandra-gupta", "invoke"],
+    )
     result = get_chatbot().invoke(
         {"messages": [HumanMessage(content=user_text)]},
         config=config,
@@ -102,7 +116,11 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
     """Stream non-empty assistant text chunks for one user turn."""
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
-    config = {"configurable": {"thread_id": tid}}
+    config = build_run_config(
+        tid,
+        run_name="chat_turn",
+        tags=["chandra-gupta", "stream"],
+    )
     for message_chunk, _metadata in get_chatbot().stream(
         {"messages": [HumanMessage(content=user_text)]},
         config=config,
@@ -117,6 +135,7 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
 __all__ = [
     "get_chatbot",
     "get_thread_messages",
+    "get_tracing_status",
     "invoke_chat",
     "list_all_threads",
     "new_thread_id",
@@ -126,7 +145,8 @@ __all__ = [
 
 
 if __name__ == "__main__":
-    print("=== Stage 5 SQLite Persistence Check ===")
+    print("=== Stage 6 Observable Persistence Check ===")
+    print("Tracing:", get_tracing_status())
     print("Thread t1 | Turn 1:", invoke_chat("Hi, my name is Chandra.", thread_id="t1"))
     print("Thread t1 | Turn 2:", invoke_chat("What is my name?", thread_id="t1"))
     print("Saved threads:", list_all_threads())
