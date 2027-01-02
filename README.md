@@ -2,9 +2,9 @@
 
 **Self-Reflective RAG & Agentic Workflow Engine** — a modular, API-first AI service focused on **evaluated RAG quality**, **durable cross-thread memory**, **human-in-the-loop safety**, **YouTube knowledge synthesis**, and **MCP tool interoperability**.
 
-Built with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-genai`)**, **FastAPI + SSE**, **Next.js + TypeScript + shadcn/ui**, **PostgreSQL in Docker**, **FAISS + BM25**, **Tavily**, **MCP**, and **LangSmith**.
+Built with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-genai`)**, **FastAPI + SSE**, **Next.js + TypeScript + Tailwind CSS**, **PostgreSQL in Docker**, **FAISS + BM25**, **Tavily**, **MCP**, and **LangSmith**.
 
-> **Status:** Active development — core LangGraph engine, token streaming, multi-thread resume, SQLite local dev persistence, and Streamlit dev client are implemented.
+> **Status:** Core AI engine, FastAPI + SSE service, RAG evaluation suite, and bespoke Next.js workspace are implemented.
 
 ---
 
@@ -23,8 +23,8 @@ Built with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-gen
   - Pauses execution via LangGraph `interrupt()` before risky/side-effecting tool calls so users can inspect arguments and **Approve** or **Reject** with durable resume (`Command(resume=...)`).
 - **Dynamic Tooling & MCP Interoperability**
   - Integrates external tools from local (`stdio`) and remote (`streamable_http`) **Model Context Protocol (MCP)** servers over a non-blocking async backend with graceful fallbacks.
-- **API-First Service & AI Console**
-  - Typed **FastAPI + Server-Sent Events (SSE)** backend with lifespan-managed async pools and OpenAPI docs, paired with a thin **Next.js + TypeScript + shadcn/ui** AI Console (RAG Inspector, HITL approval banner, memory manager, YouTube notes, and MCP status).
+- **API-First Service & Research Workspace**
+  - Typed **FastAPI + Server-Sent Events (SSE)** backend with lifespan-managed pools and OpenAPI docs, paired with a standalone **Next.js + TypeScript + Tailwind CSS** workspace (verification drawer, HITL approval review, memory manager, YouTube notes, and MCP status).
 - **Observability & Evaluation**
   - Structured **LangSmith** tracing (`run_name`, tags, `thread_id`, `user_id`, `@traceable` spans) plus a reproducible `eval/` benchmark comparing Basic FAISS vs Hybrid RRF vs CRAG + Self-RAG.
 
@@ -34,8 +34,8 @@ Built with **Python**, **LangGraph 1.x**, **Google Gemini (`langchain-google-gen
 
 ```mermaid
 flowchart LR
-    Client["Next.js + TS + shadcn/ui Console (web/)"] --> API["FastAPI + SSE Service (api.py)"]
-    API --> Engine["Engine Facade (backend.py)"]
+    Client["Next.js + TS Workspace (frontend/)"] --> API["FastAPI + SSE (backend/api.py)"]
+    API --> Engine["Engine Facade (backend/engine.py)"]
     Engine --> Loop["Async Event Loop Bridge"]
     Loop --> Graph["LangGraph StateGraph"]
     Graph --> LLM["ChatGoogleGenerativeAI"]
@@ -125,30 +125,25 @@ Evaluated on `eval/dataset.json` across semantic, exact-keyword, out-of-doc, amb
 
 ```text
 Chandra-Gupta/
-├── api.py                      # FastAPI + SSE HTTP service
-├── backend.py                  # Public engine facade
-├── frontend.py                 # Lightweight Streamlit dev/demo client
-├── web/                        # Thin Next.js + TypeScript + shadcn/ui AI Console
-├── docker-compose.yml          # PostgreSQL container (checkpoints + LTM)
-├── requirements.txt            # Direct Python dependencies
-├── eval/                       # RAG evaluation dataset & benchmark runner
-├── mcp_servers/                # Local stdio MCP servers
-├── chandra_gupta/
-│   ├── config.py               # Typed settings loaded from .env
-│   ├── state.py                # LangGraph ChatState schema
-│   ├── message_utils.py        # Text normalization & UI message formatting
-│   ├── db.py                   # SQLite local dev checkpointer & thread metadata
-│   ├── observability.py        # LangSmith run config, tags, metadata
-│   ├── tools.py                # Built-in tools & HITL policy set
-│   ├── rag.py                  # Multi-format loaders & BM25+FAISS hybrid search
-│   ├── rag_graph.py            # CRAG + Self-RAG subgraph
-│   ├── youtube.py              # YouTube transcript fetch & map-reduce notes
-│   ├── hitl.py                 # Approval routing & interrupt/resume helpers
-│   ├── memory.py               # Pooled PostgresSaver + PostgresStore LTM
-│   ├── async_runner.py         # Dedicated asyncio event-loop bridge
-│   ├── mcp_client.py           # MultiServerMCPClient loader with fallback
-│   └── graph.py                # Main StateGraph builder & compiler
-└── tests/                      # Unit & API smoke tests
+├── backend/                          # Self-contained Python AI service
+│   ├── api.py                        # FastAPI + SSE HTTP service
+│   ├── engine.py                     # Public engine facade
+│   ├── requirements.txt              # Python dependencies
+│   ├── mcp_servers/                  # Local stdio MCP servers
+│   │   └── math_server.py
+│   └── chandra_gupta/                # Domain-grouped core package
+│       ├── core/                     # config, state, observability, message_utils, async_runner
+│       ├── agent/                    # graph, hitl, summarizer, tools, mcp_client
+│       ├── rag/                      # store (FAISS+BM25/RRF), pipeline (CRAG+Self-RAG), youtube
+│       └── persistence/              # sqlite (dev fallback), postgres (Saver + LTM Store)
+├── frontend/                         # Standalone Next.js + TypeScript workspace
+│   └── src/
+│       ├── app/                      # App Router layout, globals.css & workspace shell
+│       ├── components/               # Workspace components + ui/ base primitives
+│       └── lib/                      # Typed REST & SSE client
+├── eval/                             # Reproducible RAG evaluation corpus & benchmark runner
+├── docker-compose.yml                # PostgreSQL service configuration
+└── README.md
 ```
 
 ---
@@ -157,7 +152,7 @@ Chandra-Gupta/
 
 | Layer | Technology |
 | :--- | :--- |
-| Frontend Console | Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui, `lucide-react`, `react-markdown` |
+| Frontend Workspace | Next.js (App Router), TypeScript, Tailwind CSS (custom design system), `lucide-react`, `react-markdown`, `remark-gfm` |
 | API & Streaming | FastAPI, Uvicorn, Server-Sent Events (SSE) |
 | Orchestration | LangGraph 1.x (`StateGraph`, subgraphs, `interrupt`, `Command`, `PostgresSaver`, `PostgresStore`) |
 | LLM & Embeddings | Google Gemini (`langchain-google-genai`) |
@@ -166,7 +161,6 @@ Chandra-Gupta/
 | YouTube Notes | `youtube-transcript-api` + chunked map-reduce synthesis |
 | Protocol | Model Context Protocol (`langchain-mcp-adapters`, `fastmcp`) |
 | Observability & Evals | LangSmith + custom `eval/` benchmark suite |
-| Dev/Demo UI | Streamlit *(optional thin client)* |
 
 ---
 
@@ -179,7 +173,7 @@ git clone https://github.com/Sourabh24101232/Chandra-Gupta.git
 cd Chandra-Gupta
 python -m venv botenv
 .\botenv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r backend/requirements.txt
 ```
 
 ### 2. Configure `.env`
@@ -219,15 +213,12 @@ API_ALLOWED_ORIGINS=http://localhost:8501,http://localhost:3000
 docker compose up -d
 
 # Start the FastAPI + SSE service -> http://localhost:8000/docs
-uvicorn api:app --reload
+uvicorn api:app --reload --app-dir backend
 
-# Start the Next.js + shadcn/ui console -> http://localhost:3000
-cd web
+# Start the Next.js workspace -> http://localhost:3000
+cd frontend
 npm install
 npm run dev
-
-# Or run the lightweight Streamlit dev/demo client
-streamlit run frontend.py
 ```
 
 ### 4. Tests & Evaluations

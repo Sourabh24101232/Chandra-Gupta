@@ -9,7 +9,7 @@ from langchain_community.tools import DuckDuckGoSearchRun
 from langchain_core.tools import BaseTool, tool
 from langchain_tavily import TavilySearch
 
-from chandra_gupta.config import settings
+from chandra_gupta.core.config import settings
 
 # Centralized policy: any tool listed here pauses for HITL approval before running.
 RISKY_TOOLS: frozenset[str] = frozenset({"save_markdown_note"})

@@ -9,13 +9,13 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 
-from chandra_gupta.async_runner import run_async
-from chandra_gupta.config import PROJECT_ROOT, settings
+from chandra_gupta.core.async_runner import run_async
+from chandra_gupta.core.config import BACKEND_ROOT, settings
 
 
 def build_mcp_server_configs() -> dict[str, dict[str, Any]]:
     """Build MCP server connection configs using portable paths and botenv Python."""
-    math_server_path = PROJECT_ROOT / "mcp_servers" / "math_server.py"
+    math_server_path = BACKEND_ROOT / "mcp_servers" / "math_server.py"
     servers: dict[str, dict[str, Any]] = {}
 
     if math_server_path.exists():

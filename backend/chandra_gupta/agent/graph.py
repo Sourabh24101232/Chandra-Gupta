@@ -15,21 +15,21 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.store.base import BaseStore
 
-from chandra_gupta.config import settings
-from chandra_gupta.hitl import make_approval_node, route_after_chat
-from chandra_gupta.memory import (
+from chandra_gupta.core.config import settings
+from chandra_gupta.agent.hitl import make_approval_node, route_after_chat
+from chandra_gupta.persistence.postgres import (
     format_memories_for_prompt,
     make_remember_node,
     retrieve_user_memories,
 )
-from chandra_gupta.rag_graph import build_rag_tool
-from chandra_gupta.state import ChatState
-from chandra_gupta.summarizer import (
+from chandra_gupta.rag.pipeline import build_rag_tool
+from chandra_gupta.core.state import ChatState
+from chandra_gupta.agent.summarizer import (
     build_prompt_messages,
     make_summarize_node,
     should_summarize,
 )
-from chandra_gupta.tools import RISKY_TOOLS, get_builtin_tools
+from chandra_gupta.agent.tools import RISKY_TOOLS, get_builtin_tools
 
 SYSTEM_PROMPT = (
     "You are Chandra-Gupta, a concise, accurate AI engineering assistant. "

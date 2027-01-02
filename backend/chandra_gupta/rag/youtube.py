@@ -13,7 +13,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, tool
 from langsmith import traceable
 
-from chandra_gupta.message_utils import extract_text
+from chandra_gupta.core.message_utils import extract_text
 
 NoteStyle = Literal["detailed", "exam_prep", "executive"]
 

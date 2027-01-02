@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from chandra_gupta.config import settings
+from chandra_gupta.core.config import settings
 
 
 def is_tracing_enabled() -> bool:

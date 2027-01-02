@@ -12,10 +12,10 @@ from langchain_core.tools import BaseTool, tool
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from chandra_gupta.config import settings
-from chandra_gupta.message_utils import extract_text
-from chandra_gupta.rag import hybrid_retrieve
-from chandra_gupta.tools import build_web_search_tool
+from chandra_gupta.core.config import settings
+from chandra_gupta.core.message_utils import extract_text
+from chandra_gupta.rag.store import hybrid_retrieve
+from chandra_gupta.agent.tools import build_web_search_tool
 
 
 # ----------------------------- Pydantic Graders ------------------------------

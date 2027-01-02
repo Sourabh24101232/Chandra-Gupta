@@ -14,9 +14,9 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import RunnableConfig
 
-from chandra_gupta.config import settings
-from chandra_gupta.message_utils import extract_text
-from chandra_gupta.state import ChatState
+from chandra_gupta.core.config import settings
+from chandra_gupta.core.message_utils import extract_text
+from chandra_gupta.core.state import ChatState
 
 
 def estimate_tokens(messages: Sequence[BaseMessage]) -> int:

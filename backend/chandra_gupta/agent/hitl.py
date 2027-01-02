@@ -10,7 +10,7 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from langgraph.graph import END
 from langgraph.types import Command, interrupt
 
-from chandra_gupta.state import ChatState
+from chandra_gupta.core.state import ChatState
 
 
 def extract_pending_tool_calls(message: BaseMessage) -> list[dict[str, Any]]:

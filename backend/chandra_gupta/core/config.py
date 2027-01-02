@@ -8,10 +8,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = REPO_ROOT
 
 # Load .env before any LangChain/LangSmith objects are constructed.
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(REPO_ROOT / ".env")
 
 # Silence WebBaseLoader warning and identify outbound HTTP requests cleanly.
 os.environ.setdefault("USER_AGENT", "Chandra-Gupta/1.0")
@@ -64,7 +66,7 @@ def _as_tuple(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
 
 def load_settings() -> Settings:
     """Build a Settings instance from the current environment."""
-    data_dir = PROJECT_ROOT / "data"
+    data_dir = REPO_ROOT / "data"
     return Settings(
         google_api_key=os.getenv("GOOGLE_API_KEY", "").strip(),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),

@@ -14,8 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-import backend
-from chandra_gupta.config import settings
+import engine as backend
+from chandra_gupta.core.config import settings
 
 logger = logging.getLogger(__name__)
 

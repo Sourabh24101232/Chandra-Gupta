@@ -7,9 +7,6 @@ langsmith>=0.18.0
 python-dotenv>=1.2.0
 pydantic>=2.14.0
 
-# Dev/Demo UI (Stage 2)
-streamlit>=1.47.0
-
 # Local Dev Checkpoints (Stage 5)
 langgraph-checkpoint-sqlite>=2.0.0
 aiosqlite>=0.20.0

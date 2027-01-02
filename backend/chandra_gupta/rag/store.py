@@ -26,7 +26,7 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langsmith import traceable
 
-from chandra_gupta.config import settings
+from chandra_gupta.core.config import settings
 
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".docx"}
 

@@ -25,19 +25,20 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+BACKEND_ROOT = PROJECT_ROOT / "backend"
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
 
-from chandra_gupta.config import settings
-from chandra_gupta.message_utils import extract_text
-from chandra_gupta.rag import (
+from chandra_gupta.core.config import settings
+from chandra_gupta.core.message_utils import extract_text
+from chandra_gupta.rag.store import (
     _load_thread_store,
     delete_thread_vector_store,
     hybrid_retrieve,
     ingest_documents,
     load_documents_from_file,
 )
-from chandra_gupta.rag_graph import build_rag_subgraph
+from chandra_gupta.rag.pipeline import build_rag_subgraph
 
 EVAL_DIR = Path(__file__).resolve().parent
 DEFAULT_CORPUS_DIR = EVAL_DIR / "corpus"

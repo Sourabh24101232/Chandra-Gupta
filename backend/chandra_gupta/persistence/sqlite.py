@@ -9,7 +9,7 @@ from typing import Any
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from chandra_gupta.config import settings
+from chandra_gupta.core.config import settings
 
 
 def _utc_now_iso() -> str:

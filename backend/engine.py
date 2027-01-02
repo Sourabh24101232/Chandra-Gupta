@@ -17,9 +17,9 @@ from langchain_core.messages import (
 )
 from langgraph.types import Command
 
-from chandra_gupta.async_runner import submit_async
-from chandra_gupta.config import settings
-from chandra_gupta.db import (
+from chandra_gupta.core.async_runner import submit_async
+from chandra_gupta.core.config import settings
+from chandra_gupta.persistence.sqlite import (
     create_checkpointer,
     delete_thread,
     get_sqlite_connection,
@@ -29,10 +29,10 @@ from chandra_gupta.db import (
     save_document_record,
     upsert_thread,
 )
-from chandra_gupta.graph import build_async_graph, create_llm
-from chandra_gupta.hitl import extract_pending_approval_from_state
-from chandra_gupta.mcp_client import load_mcp_tools, load_mcp_tools_async
-from chandra_gupta.memory import (
+from chandra_gupta.agent.graph import build_async_graph, create_llm
+from chandra_gupta.agent.hitl import extract_pending_approval_from_state
+from chandra_gupta.agent.mcp_client import load_mcp_tools, load_mcp_tools_async
+from chandra_gupta.persistence.postgres import (
     create_postgres_checkpointer,
     create_postgres_pool,
     create_postgres_store,
@@ -45,22 +45,22 @@ from chandra_gupta.memory import (
     pg_save_document_record,
     pg_upsert_thread,
 )
-from chandra_gupta.message_utils import (
+from chandra_gupta.core.message_utils import (
     extract_text,
     format_messages_for_ui,
     make_thread_title,
 )
-from chandra_gupta.observability import build_run_config, is_tracing_enabled
-from chandra_gupta.rag import (
+from chandra_gupta.core.observability import build_run_config, is_tracing_enabled
+from chandra_gupta.rag.store import (
     delete_thread_vector_store,
     ingest_documents,
     ingest_file,
     ingest_url,
 )
-from chandra_gupta.rag_graph import build_rag_tool
-from chandra_gupta.summarizer import estimate_tokens
-from chandra_gupta.tools import RISKY_TOOLS, get_builtin_tools, get_search_backend_name
-from chandra_gupta.youtube import NoteStyle, build_youtube_notes_tool, generate_notes
+from chandra_gupta.rag.pipeline import build_rag_tool
+from chandra_gupta.agent.summarizer import estimate_tokens
+from chandra_gupta.agent.tools import RISKY_TOOLS, get_builtin_tools, get_search_backend_name
+from chandra_gupta.rag.youtube import NoteStyle, build_youtube_notes_tool, generate_notes
 
 # Lazy-initialized persistence (Postgres primary, SQLite zero-Docker fallback).
 _backend_kind: str | None = None  # "postgres" | "sqlite"

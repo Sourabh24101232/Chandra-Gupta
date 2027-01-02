@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel, Field
 
-from chandra_gupta.state import ChatState
+from chandra_gupta.core.state import ChatState
 
 
 # ----------------------------- Pydantic Schemas ------------------------------
