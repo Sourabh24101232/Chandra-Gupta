@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from backend import (
+    get_thread_context_info,
     get_thread_messages,
     get_tracing_status,
     list_all_threads,
@@ -55,6 +56,19 @@ if tracing["enabled"]:
 else:
     st.sidebar.caption("Tracing: OFF")
 
+try:
+    ctx_info = get_thread_context_info(active_thread_id)
+except Exception:
+    ctx_info = None
+
+if ctx_info:
+    st.sidebar.caption(
+        f"Context: ~{ctx_info['estimated_tokens']} tokens · {ctx_info['message_count']} msgs"
+    )
+    if ctx_info["has_summary"]:
+        with st.sidebar.expander("View rolling summary", expanded=False):
+            st.markdown(ctx_info["summary"])
+
 if st.sidebar.button("➕ New Chat", use_container_width=True):
     reset_chat()
     st.rerun()
@@ -88,7 +102,7 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption("Stage 6 — Observable Dev/Demo Client (LangGraph + Gemini + LangSmith)")
+st.caption("Stage 7 — Context-Managed Dev/Demo Client (LangGraph + Gemini + LangSmith)")
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):

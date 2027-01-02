@@ -28,6 +28,9 @@ class Settings:
     langsmith_tracing: bool
     langsmith_api_key: str = field(repr=False)
     langsmith_project: str
+    summary_trigger_messages: int
+    summary_trigger_tokens: int
+    keep_recent_messages: int
     mcp_expense_url: str
 
     def ensure_directories(self) -> None:
@@ -57,6 +60,9 @@ def load_settings() -> Settings:
         langsmith_tracing=_as_bool(os.getenv("LANGSMITH_TRACING")),
         langsmith_api_key=os.getenv("LANGSMITH_API_KEY", "").strip(),
         langsmith_project=os.getenv("LANGSMITH_PROJECT", "chandra-gupta").strip(),
+        summary_trigger_messages=int(os.getenv("SUMMARY_TRIGGER_MESSAGES", "12")),
+        summary_trigger_tokens=int(os.getenv("SUMMARY_TRIGGER_TOKENS", "3000")),
+        keep_recent_messages=int(os.getenv("KEEP_RECENT_MESSAGES", "6")),
         mcp_expense_url=os.getenv("MCP_EXPENSE_URL", "").strip(),
     )
 

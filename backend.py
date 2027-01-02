@@ -1,9 +1,10 @@
-"""Public backend facade for Chandra-Gupta (Stage 6)."""
+"""Public backend facade for Chandra-Gupta (Stage 7)."""
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from typing import Any
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
@@ -23,6 +24,7 @@ from chandra_gupta.message_utils import (
     make_thread_title,
 )
 from chandra_gupta.observability import build_run_config, is_tracing_enabled
+from chandra_gupta.summarizer import estimate_tokens
 
 # Lazy-initialized SQLite connection, checkpointer, and compiled graph.
 _db_conn = None
@@ -55,6 +57,22 @@ def get_tracing_status() -> dict[str, str | bool]:
     return {
         "enabled": is_tracing_enabled(),
         "project": settings.langsmith_project,
+    }
+
+
+def get_thread_context_info(thread_id: str) -> dict[str, Any]:
+    """Return compact context-budget stats and rolling summary for a thread."""
+    state = get_chatbot().get_state(
+        build_run_config(thread_id, run_name="load_context_info")
+    )
+    values = state.values if state and state.values else {}
+    messages = values.get("messages", [])
+    summary = (values.get("summary") or "").strip()
+    return {
+        "has_summary": bool(summary),
+        "summary": summary,
+        "message_count": len(messages),
+        "estimated_tokens": estimate_tokens(messages) + (max(1, len(summary) // 4) if summary else 0),
     }
 
 
@@ -113,7 +131,11 @@ def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
 
 
 def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[str]:
-    """Stream non-empty assistant text chunks for one user turn."""
+    """Stream non-empty assistant text chunks emitted by `chat_node` only.
+
+    Filtering by `metadata["langgraph_node"] == "chat_node"` prevents background
+    nodes like `summarize_node` from leaking internal text into the chat bubble.
+    """
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
     config = build_run_config(
@@ -121,11 +143,14 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
         run_name="chat_turn",
         tags=["chandra-gupta", "stream"],
     )
-    for message_chunk, _metadata in get_chatbot().stream(
+    for message_chunk, metadata in get_chatbot().stream(
         {"messages": [HumanMessage(content=user_text)]},
         config=config,
         stream_mode="messages",
     ):
+        node_name = (metadata or {}).get("langgraph_node")
+        if node_name != "chat_node":
+            continue
         if isinstance(message_chunk, (AIMessageChunk, AIMessage)):
             text = extract_text(message_chunk.content)
             if text:
@@ -134,6 +159,7 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
 
 __all__ = [
     "get_chatbot",
+    "get_thread_context_info",
     "get_thread_messages",
     "get_tracing_status",
     "invoke_chat",
@@ -145,8 +171,7 @@ __all__ = [
 
 
 if __name__ == "__main__":
-    print("=== Stage 6 Observable Persistence Check ===")
+    print("=== Stage 7 Context Management Check ===")
     print("Tracing:", get_tracing_status())
     print("Thread t1 | Turn 1:", invoke_chat("Hi, my name is Chandra.", thread_id="t1"))
-    print("Thread t1 | Turn 2:", invoke_chat("What is my name?", thread_id="t1"))
-    print("Saved threads:", list_all_threads())
+    print("Context info:", get_thread_context_info("t1"))

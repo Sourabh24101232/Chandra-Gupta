@@ -11,8 +11,9 @@ from langgraph.graph.message import add_messages
 class ChatState(TypedDict):
     """Shared conversation state passed between LangGraph nodes.
 
-    `add_messages` acts as a reducer: each node returning {"messages": [...]}
-    appends to (or updates) the existing history instead of overwriting it.
+    - `messages`: appended/updated via the `add_messages` reducer (supports `RemoveMessage`).
+    - `summary`: rolling plain-text summary of older trimmed turns (default "").
     """
 
     messages: Annotated[list[BaseMessage], add_messages]
+    summary: str
