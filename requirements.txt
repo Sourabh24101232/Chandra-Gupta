@@ -37,3 +37,8 @@ psycopg[binary,pool]>=3.2.0
 # MCP & Async Backend (Stage 13)
 langchain-mcp-adapters>=0.1.0
 fastmcp>=2.0.0
+
+# FastAPI Serving Layer (Stage 14)
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9

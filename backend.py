@@ -31,7 +31,7 @@ from chandra_gupta.db import (
 )
 from chandra_gupta.graph import build_async_graph, create_llm
 from chandra_gupta.hitl import extract_pending_approval_from_state
-from chandra_gupta.mcp_client import load_mcp_tools
+from chandra_gupta.mcp_client import load_mcp_tools, load_mcp_tools_async
 from chandra_gupta.memory import (
     create_postgres_checkpointer,
     create_postgres_pool,
@@ -180,6 +180,67 @@ def _ensure_initialized() -> None:
             risky_tools=RISKY_TOOLS,
             store=_store,
         )
+
+
+async def ainitialize_backend() -> None:
+    """Async-native startup initializer for FastAPI lifespan.
+
+    Loads MCP tools directly on the caller's running event loop while reusing
+    the existing persistence pool, LLM, and compiled async graph.
+    """
+    global _llm, _tools, _mcp_statuses, _chatbot
+    _init_persistence()
+    if _chatbot is not None and _tools is not None and _llm is not None:
+        return
+    if _llm is None:
+        _llm = create_llm()
+    if _tools is None:
+        mcp_tools, statuses = await load_mcp_tools_async()
+        _mcp_statuses = statuses
+        _tools = [
+            *get_builtin_tools(),
+            build_rag_tool(_llm),
+            build_youtube_notes_tool(
+                _llm,
+                index_transcript_callback=_index_docs_for_thread,
+            ),
+            *mcp_tools,
+        ]
+    if _chatbot is None:
+        _chatbot = build_async_graph(
+            checkpointer=_checkpointer,
+            tools=_tools,
+            risky_tools=RISKY_TOOLS,
+            store=_store,
+        )
+
+
+def shutdown_backend() -> None:
+    """Close open database pools/connections cleanly on server shutdown."""
+    global _backend_kind, _pg_pool, _db_conn, _checkpointer, _store
+    global _persistence_error, _llm, _tools, _mcp_statuses, _chatbot
+
+    if _pg_pool is not None:
+        try:
+            _pg_pool.close()
+        except Exception:
+            pass
+    if _db_conn is not None:
+        try:
+            _db_conn.close()
+        except Exception:
+            pass
+
+    _backend_kind = None
+    _pg_pool = None
+    _db_conn = None
+    _checkpointer = None
+    _store = None
+    _persistence_error = ""
+    _llm = None
+    _tools = None
+    _mcp_statuses = []
+    _chatbot = None
 
 
 def get_chatbot():
@@ -570,6 +631,7 @@ def stream_chat(
 
 
 __all__ = [
+    "ainitialize_backend",
     "aresume_approval_events",
     "astream_chat_events",
     "generate_youtube_notes",
@@ -591,6 +653,7 @@ __all__ = [
     "remove_memory",
     "remove_thread",
     "resume_approval_events",
+    "shutdown_backend",
     "stream_chat",
     "stream_chat_events",
 ]

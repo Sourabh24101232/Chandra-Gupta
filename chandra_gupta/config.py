@@ -43,6 +43,8 @@ class Settings:
     postgres_uri: str = field(repr=False)
     enable_long_term_memory: bool
     mcp_expense_url: str
+    api_allowed_origins: tuple[str, ...]
+    max_upload_mb: int
 
     def ensure_directories(self) -> None:
         """Create runtime data directories if they do not already exist."""
@@ -53,6 +55,11 @@ class Settings:
 
 def _as_bool(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _as_tuple(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
+    items = tuple(item.strip() for item in (value or "").split(",") if item.strip())
+    return items if items else default
 
 
 def load_settings() -> Settings:
@@ -83,6 +90,11 @@ def load_settings() -> Settings:
         postgres_uri=os.getenv("POSTGRES_URI", "").strip(),
         enable_long_term_memory=_as_bool(os.getenv("ENABLE_LONG_TERM_MEMORY", "true")),
         mcp_expense_url=os.getenv("MCP_EXPENSE_URL", "").strip(),
+        api_allowed_origins=_as_tuple(
+            os.getenv("API_ALLOWED_ORIGINS"),
+            ("http://localhost:8501", "http://localhost:3000"),
+        ),
+        max_upload_mb=max(1, int(os.getenv("MAX_UPLOAD_MB", "20"))),
     )
 
 
