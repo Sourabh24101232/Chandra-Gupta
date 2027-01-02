@@ -1,0 +1,202 @@
+[
+  {
+    "id": "sem-01",
+    "category": "semantic_in_doc",
+    "question": "How does NovaPay prevent a client retrying the same request from charging or recording a payout twice?",
+    "expected_answer": "Mutating requests require an X-Idemp-Key header whose deduplication records are stored in Redis for 48 hours so retries do not create duplicate entries.",
+    "expect_retrieval": true,
+    "reference_terms": ["X-Idemp-Key", "Redis", "48"]
+  },
+  {
+    "id": "sem-02",
+    "category": "semantic_in_doc",
+    "question": "When does the system temporarily stop sending traffic to a failing external partner, and when does it test recovery?",
+    "expected_answer": "The circuit breaker opens after 5 consecutive 502 or 503 responses within 30 seconds, fails fast for 45 seconds, and then sends a single half-open probe.",
+    "expect_retrieval": true,
+    "reference_terms": ["5", "30", "45", "half-open"]
+  },
+  {
+    "id": "sem-03",
+    "category": "semantic_in_doc",
+    "question": "What happens to historical ledger rows once they are no longer needed in hot database storage?",
+    "expected_answer": "Rows older than 18 months are exported nightly in Parquet format to S3 Glacier Deep Archive and dropped from hot PostgreSQL partitions after checksum verification.",
+    "expect_retrieval": true,
+    "reference_terms": ["18", "Parquet", "Glacier", "checksum"]
+  },
+  {
+    "id": "sem-04",
+    "category": "semantic_in_doc",
+    "question": "How are API callers and internal microservices authenticated in NovaPay?",
+    "expected_answer": "External callers use short-lived RS256 JWTs with a 15-minute TTL and kid key rotation every 30 days; internal service-to-service traffic uses mTLS.",
+    "expect_retrieval": true,
+    "reference_terms": ["RS256", "15", "30", "mTLS"]
+  },
+  {
+    "id": "sem-05",
+    "category": "semantic_in_doc",
+    "question": "What latency and availability goals does the NovaPay ledger commit to?",
+    "expected_answer": "Single-transfer write p99 latency under 180ms and 99.95% monthly uptime.",
+    "expect_retrieval": true,
+    "reference_terms": ["180ms", "99.95%"]
+  },
+  {
+    "id": "kw-01",
+    "category": "exact_keyword",
+    "question": "What causes error code NP-4082 and what HTTP status does it return?",
+    "expected_answer": "NP-4082 (HTTP 409) is an idempotency key conflict caused by reusing the same X-Idemp-Key with a different SHA-256 request body hash.",
+    "expect_retrieval": true,
+    "reference_terms": ["NP-4082", "409", "SHA-256", "X-Idemp-Key"]
+  },
+  {
+    "id": "kw-02",
+    "category": "exact_keyword",
+    "question": "What are the burst rate limits associated with NP-4291 for standard versus enterprise tiers?",
+    "expected_answer": "NP-4291 (HTTP 429) triggers when exceeding 1,200 requests/min on Standard tier or 4,500 requests/min on Enterprise tier.",
+    "expect_retrieval": true,
+    "reference_terms": ["NP-4291", "1,200", "4,500"]
+  },
+  {
+    "id": "kw-03",
+    "category": "exact_keyword",
+    "question": "Which flag suppresses automatic clearing-house retries during NP-5037?",
+    "expected_answer": "Setting RECON_SKIP_FALLBACK=true suppresses automatic clearing-house retry queuing on NP-5037 (HTTP 503).",
+    "expect_retrieval": true,
+    "reference_terms": ["RECON_SKIP_FALLBACK", "NP-5037"]
+  },
+  {
+    "id": "kw-04",
+    "category": "exact_keyword",
+    "question": "What triggers NP-5094 and which partition window must exist?",
+    "expected_answer": "NP-5094 (HTTP 500) is a partition routing failure when settlement_month falls outside the pre-created [now-2, now+3] month window.",
+    "expect_retrieval": true,
+    "reference_terms": ["NP-5094", "settlement_month", "now-2", "now+3"]
+  },
+  {
+    "id": "kw-05",
+    "category": "exact_keyword",
+    "question": "What are the exact values of WEBHOOK_SIGNING_ALGO and the Kafka settlement topic name?",
+    "expected_answer": "WEBHOOK_SIGNING_ALGO is HMAC-SHA256 and the Kafka settlement topic is orders.settled.v2.",
+    "expect_retrieval": true,
+    "reference_terms": ["HMAC-SHA256", "orders.settled.v2"]
+  },
+  {
+    "id": "ood-01",
+    "category": "out_of_doc",
+    "question": "What is the latest stable major release version of Python?",
+    "expected_answer": "Current Python stable major/minor release retrieved from live web sources (not present in the NovaPay corpus).",
+    "expect_retrieval": true,
+    "reference_terms": []
+  },
+  {
+    "id": "ood-02",
+    "category": "out_of_doc",
+    "question": "Who is the current CEO of Microsoft?",
+    "expected_answer": "Satya Nadella (external fact not present in the NovaPay corpus).",
+    "expect_retrieval": true,
+    "reference_terms": ["Satya Nadella"]
+  },
+  {
+    "id": "ood-03",
+    "category": "out_of_doc",
+    "question": "What is the default TCP port used by Redis?",
+    "expected_answer": "6379 (external fact not present in the NovaPay corpus).",
+    "expect_retrieval": true,
+    "reference_terms": ["6379"]
+  },
+  {
+    "id": "ood-04",
+    "category": "out_of_doc",
+    "question": "What HTTP status code means 'Too Many Requests' in RFC 6585?",
+    "expected_answer": "429 (standard RFC reference fact).",
+    "expect_retrieval": true,
+    "reference_terms": ["429"]
+  },
+  {
+    "id": "ood-05",
+    "category": "out_of_doc",
+    "question": "Which company originally created Apache Kafka?",
+    "expected_answer": "LinkedIn (external fact not present in the NovaPay corpus).",
+    "expect_retrieval": true,
+    "reference_terms": ["LinkedIn"]
+  },
+  {
+    "id": "amb-01",
+    "category": "ambiguous_partial",
+    "question": "NovaPay publishes events to orders.settled.v2 on Kafka. How does Apache Kafka's KRaft mode remove the dependency on ZooKeeper?",
+    "expected_answer": "Combines NovaPay's orders.settled.v2 Kafka topic with an explanation of Kafka KRaft using a Raft-based metadata quorum instead of ZooKeeper.",
+    "expect_retrieval": true,
+    "reference_terms": ["orders.settled.v2", "Raft", "ZooKeeper"]
+  },
+  {
+    "id": "amb-02",
+    "category": "ambiguous_partial",
+    "question": "NovaPay archives data older than 18 months to S3 Glacier Deep Archive. What is S3 Glacier Deep Archive's typical retrieval time compared to S3 Standard?",
+    "expected_answer": "Combines NovaPay's 18-month archival policy with AWS Glacier Deep Archive's 12-to-48-hour restore time versus millisecond access in S3 Standard.",
+    "expect_retrieval": true,
+    "reference_terms": ["18", "hours"]
+  },
+  {
+    "id": "amb-03",
+    "category": "ambiguous_partial",
+    "question": "NovaPay uses OpenTelemetry for tracing. What standard HTTP header format does OpenTelemetry use by default for W3C trace context propagation?",
+    "expected_answer": "Combines NovaPay's OpenTelemetry usage with the W3C traceparent (and tracestate) HTTP header format.",
+    "expect_retrieval": true,
+    "reference_terms": ["OpenTelemetry", "traceparent"]
+  },
+  {
+    "id": "amb-04",
+    "category": "ambiguous_partial",
+    "question": "NovaPay runs daily reconciliation at 02:15 UTC using Temporal workflows. What is the core guarantee of Temporal's durable execution model?",
+    "expected_answer": "Combines NovaPay's 02:15 UTC Temporal reconciliation schedule with Temporal's event-history replay guarantee so workflows survive crashes.",
+    "expect_retrieval": true,
+    "reference_terms": ["02:15 UTC", "replay"]
+  },
+  {
+    "id": "amb-05",
+    "category": "ambiguous_partial",
+    "question": "NovaPay signs external tokens with RS256 JWTs rotating every 30 days. How does RS256 differ cryptographically from HMAC-SHA256?",
+    "expected_answer": "Combines NovaPay's RS256 JWT (30-day rotation) and HMAC-SHA256 webhook usage with the asymmetric (RSA public/private key) vs symmetric (shared secret) distinction.",
+    "expect_retrieval": true,
+    "reference_terms": ["RS256", "asymmetric", "symmetric"]
+  },
+  {
+    "id": "gen-01",
+    "category": "general_non_rag",
+    "question": "What is 17 multiplied by 24?",
+    "expected_answer": "408",
+    "expect_retrieval": false,
+    "reference_terms": ["408"]
+  },
+  {
+    "id": "gen-02",
+    "category": "general_non_rag",
+    "question": "Hello! What can you help me with today?",
+    "expected_answer": "A polite greeting explaining general assistance and Q&A capabilities.",
+    "expect_retrieval": false,
+    "reference_terms": []
+  },
+  {
+    "id": "gen-03",
+    "category": "general_non_rag",
+    "question": "In Python, what is the difference between a list and a tuple?",
+    "expected_answer": "Lists are mutable sequences; tuples are immutable sequences.",
+    "expect_retrieval": false,
+    "reference_terms": ["mutable", "immutable"]
+  },
+  {
+    "id": "gen-04",
+    "category": "general_non_rag",
+    "question": "What is the time complexity of binary search on a sorted array?",
+    "expected_answer": "O(log n)",
+    "expect_retrieval": false,
+    "reference_terms": ["O(log n)"]
+  },
+  {
+    "id": "gen-05",
+    "category": "general_non_rag",
+    "question": "Convert 100 degrees Celsius to Fahrenheit.",
+    "expected_answer": "212 degrees Fahrenheit",
+    "expect_retrieval": false,
+    "reference_terms": ["212"]
+  }
+]
