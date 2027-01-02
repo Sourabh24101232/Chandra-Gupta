@@ -1,4 +1,4 @@
-"""Public backend facade for Chandra-Gupta (Stage 7)."""
+"""Public backend facade for Chandra-Gupta (Stage 8)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,12 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    HumanMessage,
+    ToolMessage,
+)
 
 from chandra_gupta.config import settings
 from chandra_gupta.db import (
@@ -25,25 +30,34 @@ from chandra_gupta.message_utils import (
 )
 from chandra_gupta.observability import build_run_config, is_tracing_enabled
 from chandra_gupta.summarizer import estimate_tokens
+from chandra_gupta.tools import get_builtin_tools, get_search_backend_name
 
-# Lazy-initialized SQLite connection, checkpointer, and compiled graph.
+# Lazy-initialized SQLite connection, checkpointer, tools, and compiled graph.
 _db_conn = None
 _checkpointer = None
+_tools = None
 _chatbot = None
 
 
 def _ensure_initialized() -> None:
-    """Initialize SQLite connection, metadata schema, checkpointer, and graph."""
-    global _db_conn, _checkpointer, _chatbot
-    if _chatbot is not None and _db_conn is not None and _checkpointer is not None:
+    """Initialize SQLite connection, metadata schema, checkpointer, tools, and graph."""
+    global _db_conn, _checkpointer, _tools, _chatbot
+    if (
+        _chatbot is not None
+        and _db_conn is not None
+        and _checkpointer is not None
+        and _tools is not None
+    ):
         return
     if _db_conn is None:
         _db_conn = get_sqlite_connection()
         init_metadata_tables(_db_conn)
     if _checkpointer is None:
         _checkpointer = create_checkpointer(_db_conn)
+    if _tools is None:
+        _tools = get_builtin_tools()
     if _chatbot is None:
-        _chatbot = build_graph(checkpointer=_checkpointer)
+        _chatbot = build_graph(checkpointer=_checkpointer, tools=_tools)
 
 
 def get_chatbot():
@@ -60,6 +74,19 @@ def get_tracing_status() -> dict[str, str | bool]:
     }
 
 
+def get_tools_summary() -> list[dict[str, str]]:
+    """Return safe display metadata for active built-in tools."""
+    active = _tools if _tools is not None else get_builtin_tools()
+    search_backend = get_search_backend_name()
+    summary: list[dict[str, str]] = []
+    for t in active:
+        desc = (t.description or "").strip().splitlines()[0]
+        if t.name in {"web_search", "tavily_search"}:
+            desc = f"{desc} [{search_backend}]"
+        summary.append({"name": t.name, "description": desc})
+    return summary
+
+
 def get_thread_context_info(thread_id: str) -> dict[str, Any]:
     """Return compact context-budget stats and rolling summary for a thread."""
     state = get_chatbot().get_state(
@@ -72,7 +99,8 @@ def get_thread_context_info(thread_id: str) -> dict[str, Any]:
         "has_summary": bool(summary),
         "summary": summary,
         "message_count": len(messages),
-        "estimated_tokens": estimate_tokens(messages) + (max(1, len(summary) // 4) if summary else 0),
+        "estimated_tokens": estimate_tokens(messages)
+        + (max(1, len(summary) // 4) if summary else 0),
     }
 
 
@@ -130,11 +158,16 @@ def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
     return extract_text(last_message.content)
 
 
-def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[str]:
-    """Stream non-empty assistant text chunks emitted by `chat_node` only.
+def stream_chat_events(
+    user_text: str,
+    thread_id: str = "default-thread",
+) -> Iterator[tuple[str, str]]:
+    """Yield UI-agnostic `(event_type, value)` tuples for one user turn.
 
-    Filtering by `metadata["langgraph_node"] == "chat_node"` prevents background
-    nodes like `summarize_node` from leaking internal text into the chat bubble.
+    Event types:
+        - ("tool_start", tool_name): emitted when `chat_node` requests a tool call
+        - ("tool_end", tool_name): emitted when `ToolNode` returns a ToolMessage
+        - ("token", text): emitted for non-empty assistant text from `chat_node`
     """
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
@@ -143,35 +176,60 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
         run_name="chat_turn",
         tags=["chandra-gupta", "stream"],
     )
+    seen_tool_calls: set[str] = set()
+
     for message_chunk, metadata in get_chatbot().stream(
         {"messages": [HumanMessage(content=user_text)]},
         config=config,
         stream_mode="messages",
     ):
         node_name = (metadata or {}).get("langgraph_node")
+
+        if isinstance(message_chunk, ToolMessage):
+            tool_name = getattr(message_chunk, "name", None) or "tool"
+            yield ("tool_end", tool_name)
+            continue
+
         if node_name != "chat_node":
             continue
+
+        # Detect requested tool names before ToolNode finishes executing.
+        for tc in getattr(message_chunk, "tool_call_chunks", None) or []:
+            tc_name = tc.get("name")
+            tc_id = tc.get("id") or tc_name
+            if tc_name and tc_id not in seen_tool_calls:
+                seen_tool_calls.add(tc_id)
+                yield ("tool_start", tc_name)
+
         if isinstance(message_chunk, (AIMessageChunk, AIMessage)):
             text = extract_text(message_chunk.content)
             if text:
-                yield text
+                yield ("token", text)
+
+
+def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[str]:
+    """Stream non-empty assistant text chunks emitted by `chat_node` only."""
+    for event_type, value in stream_chat_events(user_text, thread_id=thread_id):
+        if event_type == "token":
+            yield value
 
 
 __all__ = [
     "get_chatbot",
     "get_thread_context_info",
     "get_thread_messages",
+    "get_tools_summary",
     "get_tracing_status",
     "invoke_chat",
     "list_all_threads",
     "new_thread_id",
     "remove_thread",
     "stream_chat",
+    "stream_chat_events",
 ]
 
 
 if __name__ == "__main__":
-    print("=== Stage 7 Context Management Check ===")
-    print("Tracing:", get_tracing_status())
-    print("Thread t1 | Turn 1:", invoke_chat("Hi, my name is Chandra.", thread_id="t1"))
-    print("Context info:", get_thread_context_info("t1"))
+    print("=== Stage 8 Tool-Enabled ReAct Check ===")
+    print("Tools:", [t["name"] for t in get_tools_summary()])
+    print("Answer:", invoke_chat("What is 18432 divided by 96?", thread_id="t-calc"))

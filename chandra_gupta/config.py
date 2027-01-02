@@ -31,6 +31,7 @@ class Settings:
     summary_trigger_messages: int
     summary_trigger_tokens: int
     keep_recent_messages: int
+    tavily_api_key: str = field(repr=False)
     mcp_expense_url: str
 
     def ensure_directories(self) -> None:
@@ -63,6 +64,7 @@ def load_settings() -> Settings:
         summary_trigger_messages=int(os.getenv("SUMMARY_TRIGGER_MESSAGES", "12")),
         summary_trigger_tokens=int(os.getenv("SUMMARY_TRIGGER_TOKENS", "3000")),
         keep_recent_messages=int(os.getenv("KEEP_RECENT_MESSAGES", "6")),
+        tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
         mcp_expense_url=os.getenv("MCP_EXPENSE_URL", "").strip(),
     )
 

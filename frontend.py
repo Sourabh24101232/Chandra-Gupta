@@ -1,4 +1,4 @@
-"""SQLite-persisted Streamlit dev/demo client for Chandra-Gupta (Stage 5)."""
+"""Tool-enabled Streamlit dev/demo client for Chandra-Gupta (Stage 8)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ import streamlit as st
 from backend import (
     get_thread_context_info,
     get_thread_messages,
+    get_tools_summary,
     get_tracing_status,
     list_all_threads,
     new_thread_id,
     remove_thread,
-    stream_chat,
+    stream_chat_events,
 )
 
 
@@ -39,7 +40,6 @@ if "message_history" not in st.session_state:
 
 active_thread_id: str = st.session_state["thread_id"]
 
-# Always read saved threads from SQLite so restarts & title updates stay synced.
 try:
     saved_threads = list_all_threads()
 except Exception as exc:
@@ -68,6 +68,16 @@ if ctx_info:
     if ctx_info["has_summary"]:
         with st.sidebar.expander("View rolling summary", expanded=False):
             st.markdown(ctx_info["summary"])
+
+try:
+    tools_info = get_tools_summary()
+except Exception:
+    tools_info = []
+
+if tools_info:
+    with st.sidebar.expander("Active Tools", expanded=False):
+        for tool_meta in tools_info:
+            st.markdown(f"- **`{tool_meta['name']}`**: {tool_meta['description']}")
 
 if st.sidebar.button("➕ New Chat", use_container_width=True):
     reset_chat()
@@ -102,7 +112,9 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption("Stage 7 — Context-Managed Dev/Demo Client (LangGraph + Gemini + LangSmith)")
+st.caption(
+    "Stage 8 — Tool-Enabled ReAct Dev/Demo Client (LangGraph + Gemini + LangSmith)"
+)
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):
@@ -116,13 +128,39 @@ if user_input:
         st.markdown(user_input)
 
     with st.chat_message("assistant"):
+        status_holder: dict = {"box": None}
+
+        def token_generator():
+            for event_type, value in stream_chat_events(
+                user_input, thread_id=active_thread_id
+            ):
+                if event_type == "tool_start":
+                    label = f"🔧 Using `{value}` …"
+                    if status_holder["box"] is None:
+                        status_holder["box"] = st.status(label, expanded=True)
+                    else:
+                        status_holder["box"].update(
+                            label=label, state="running", expanded=True
+                        )
+                elif event_type == "tool_end":
+                    if status_holder["box"] is not None:
+                        status_holder["box"].write(f"Finished `{value}`")
+                elif event_type == "token":
+                    yield value
+
         try:
-            reply = st.write_stream(
-                stream_chat(user_input, thread_id=active_thread_id)
-            )
+            reply = st.write_stream(token_generator())
         except Exception as exc:
+            if status_holder["box"] is not None:
+                status_holder["box"].update(
+                    label="Tool execution failed", state="error", expanded=False
+                )
             st.error(f"Could not stream a response: {exc}")
         else:
+            if status_holder["box"] is not None:
+                status_holder["box"].update(
+                    label="✅ Tool finished", state="complete", expanded=False
+                )
             reply_text = reply if isinstance(reply, str) else "".join(reply)
             if reply_text:
                 st.session_state["message_history"].append(
