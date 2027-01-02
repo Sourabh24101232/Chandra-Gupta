@@ -6,6 +6,7 @@ import streamlit as st
 
 from backend import (
     generate_youtube_notes,
+    get_mcp_status,
     get_memories,
     get_pending_approval,
     get_persistence_status,
@@ -139,14 +140,29 @@ if ctx_info:
 
 try:
     tools_info = get_tools_summary()
+    mcp_statuses = get_mcp_status()
 except Exception:
     tools_info = []
+    mcp_statuses = []
 
-if tools_info:
-    with st.sidebar.expander("Active Tools", expanded=False):
+if tools_info or mcp_statuses:
+    with st.sidebar.expander("Connected Tools & MCP", expanded=False):
+        if mcp_statuses:
+            st.caption("MCP Servers:")
+            for srv in mcp_statuses:
+                icon = "🟢" if srv["status"] == "connected" else "🔴"
+                extra = (
+                    f" ({len(srv['tool_names'])} tools)"
+                    if srv["status"] == "connected"
+                    else f" — {srv['error']}"
+                )
+                st.markdown(f"- {icon} `{srv['server']}` ({srv['transport']}){extra}")
         for tool_meta in tools_info:
+            src_tag = f"`{tool_meta.get('source', 'builtin')}`"
             badge = " ⚠️ *(approval required)*" if tool_meta.get("requires_approval") else ""
-            st.markdown(f"- **`{tool_meta['name']}`**{badge}: {tool_meta['description']}")
+            st.markdown(
+                f"- **`{tool_meta['name']}`** {src_tag}{badge}: {tool_meta['description']}"
+            )
 
 if st.sidebar.button("➕ New Chat", use_container_width=True):
     reset_chat()
@@ -293,7 +309,7 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption("Stage 12 — Unified Postgres + LTM Dev/Demo Client")
+st.caption("Stage 13 — MCP + Async Backend Dev/Demo Client")
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):

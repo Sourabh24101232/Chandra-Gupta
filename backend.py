@@ -1,10 +1,11 @@
-"""Public backend facade for Chandra-Gupta (Stage 12: Unified Postgres + LTM)."""
+"""Public backend facade for Chandra-Gupta (Stage 13: MCP + Async Engine)."""
 
 from __future__ import annotations
 
 import json
+import queue
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any, Literal
 
 from langchain_core.documents import Document
@@ -16,6 +17,7 @@ from langchain_core.messages import (
 )
 from langgraph.types import Command
 
+from chandra_gupta.async_runner import submit_async
 from chandra_gupta.config import settings
 from chandra_gupta.db import (
     create_checkpointer,
@@ -27,8 +29,9 @@ from chandra_gupta.db import (
     save_document_record,
     upsert_thread,
 )
-from chandra_gupta.graph import build_graph, create_llm
+from chandra_gupta.graph import build_async_graph, create_llm
 from chandra_gupta.hitl import extract_pending_approval_from_state
+from chandra_gupta.mcp_client import load_mcp_tools
 from chandra_gupta.memory import (
     create_postgres_checkpointer,
     create_postgres_pool,
@@ -68,6 +71,7 @@ _store = None
 _persistence_error: str = ""
 _llm = None
 _tools = None
+_mcp_statuses: list[dict[str, Any]] = []
 _chatbot = None
 
 
@@ -150,14 +154,16 @@ def _index_docs_for_thread(
 
 
 def _ensure_initialized() -> None:
-    """Initialize persistence, LLM, tools, and compiled LangGraph workflow."""
-    global _llm, _tools, _chatbot
+    """Initialize persistence, LLM, built-in + MCP tools, and async graph."""
+    global _llm, _tools, _mcp_statuses, _chatbot
     _init_persistence()
     if _chatbot is not None and _tools is not None and _llm is not None:
         return
     if _llm is None:
         _llm = create_llm()
     if _tools is None:
+        mcp_tools, statuses = load_mcp_tools()
+        _mcp_statuses = statuses
         _tools = [
             *get_builtin_tools(),
             build_rag_tool(_llm),
@@ -165,9 +171,10 @@ def _ensure_initialized() -> None:
                 _llm,
                 index_transcript_callback=_index_docs_for_thread,
             ),
+            *mcp_tools,
         ]
     if _chatbot is None:
-        _chatbot = build_graph(
+        _chatbot = build_async_graph(
             checkpointer=_checkpointer,
             tools=_tools,
             risky_tools=RISKY_TOOLS,
@@ -191,6 +198,12 @@ def get_persistence_status() -> dict[str, Any]:
     }
 
 
+def get_mcp_status() -> list[dict[str, Any]]:
+    """Return connection status for each configured MCP server."""
+    _ensure_initialized()
+    return list(_mcp_statuses)
+
+
 def get_tracing_status() -> dict[str, str | bool]:
     """Return safe LangSmith tracing status (never exposes the API key)."""
     return {
@@ -200,7 +213,7 @@ def get_tracing_status() -> dict[str, str | bool]:
 
 
 def get_tools_summary() -> list[dict[str, Any]]:
-    """Return safe display metadata for active tools including HITL policy."""
+    """Return safe display metadata for active built-in, RAG, and MCP tools."""
     active = _tools if _tools is not None else get_builtin_tools()
     search_backend = get_search_backend_name()
     summary: list[dict[str, Any]] = []
@@ -208,10 +221,14 @@ def get_tools_summary() -> list[dict[str, Any]]:
         desc = (t.description or "").strip().splitlines()[0]
         if t.name in {"web_search", "tavily_search"}:
             desc = f"{desc} [{search_backend}]"
+        meta = getattr(t, "metadata", None) or {}
+        mcp_server = meta.get("mcp_server")
+        source = f"mcp:{mcp_server}" if mcp_server else "builtin"
         summary.append(
             {
                 "name": t.name,
                 "description": desc,
+                "source": source,
                 "requires_approval": t.name in RISKY_TOOLS,
             }
         )
@@ -372,28 +389,6 @@ def get_thread_documents(thread_id: str) -> list[dict[str, Any]]:
     return _meta_list_docs(str(thread_id))
 
 
-def invoke_chat(
-    user_text: str,
-    thread_id: str = "default-thread",
-    user_id: str = "default-user",
-) -> str:
-    """Send one user message on `thread_id` and return the assistant reply."""
-    tid = str(thread_id)
-    _record_user_turn(tid, user_text)
-    config = build_run_config(
-        tid,
-        user_id=user_id,
-        run_name="chat_turn",
-        tags=["chandra-gupta", "invoke"],
-    )
-    result = get_chatbot().invoke(
-        {"messages": [HumanMessage(content=user_text)]},
-        config=config,
-    )
-    last_message = result["messages"][-1]
-    return extract_text(last_message.content)
-
-
 def _parse_rag_meta(content: Any) -> dict[str, Any] | None:
     """Extract structured RAG verification metadata from rag_tool's ToolMessage."""
     if isinstance(content, dict) and "verdict" in content:
@@ -408,15 +403,15 @@ def _parse_rag_meta(content: Any) -> dict[str, Any] | None:
     return None
 
 
-def _stream_graph_events(
+async def _astream_graph_events(
     graph_input: Any,
     tid: str,
     config: dict[str, Any],
-) -> Iterator[tuple[str, Any]]:
-    """Shared event parser for both normal chat turns and HITL resumes."""
+) -> AsyncIterator[tuple[str, Any]]:
+    """Async-native event stream used by FastAPI SSE and bridged for Streamlit."""
     seen_tool_calls: set[str] = set()
 
-    for message_chunk, metadata in get_chatbot().stream(
+    async for message_chunk, metadata in get_chatbot().astream(
         graph_input,
         config=config,
         stream_mode="messages",
@@ -452,12 +447,12 @@ def _stream_graph_events(
         yield ("approval_required", pending)
 
 
-def stream_chat_events(
+async def astream_chat_events(
     user_text: str,
     thread_id: str = "default-thread",
     user_id: str = "default-user",
-) -> Iterator[tuple[str, Any]]:
-    """Yield UI-agnostic `(event_type, value)` tuples for one user turn."""
+) -> AsyncIterator[tuple[str, Any]]:
+    """Async-native stream of `(event_type, value)` tuples for one user turn."""
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
     config = build_run_config(
@@ -466,10 +461,70 @@ def stream_chat_events(
         run_name="chat_turn",
         tags=["chandra-gupta", "stream"],
     )
-    yield from _stream_graph_events(
+    async for event in _astream_graph_events(
         {"messages": [HumanMessage(content=user_text)]},
         tid,
         config,
+    ):
+        yield event
+
+
+async def aresume_approval_events(
+    thread_id: str,
+    action: Literal["approve", "reject"],
+    reason: str = "",
+    user_id: str = "default-user",
+) -> AsyncIterator[tuple[str, Any]]:
+    """Async-native stream resuming a paused HITL interrupt."""
+    tid = str(thread_id)
+    config = build_run_config(
+        tid,
+        user_id=user_id,
+        run_name="hitl_resume",
+        tags=["chandra-gupta", "hitl", action],
+    )
+    async for event in _astream_graph_events(
+        Command(resume={"action": action, "reason": reason}),
+        tid,
+        config,
+    ):
+        yield event
+
+
+def _bridge_async_events(
+    async_iter: AsyncIterator[tuple[str, Any]],
+) -> Iterator[tuple[str, Any]]:
+    """Bridge an AsyncIterator onto a sync generator via a thread-safe Queue."""
+    event_queue: queue.Queue = queue.Queue()
+
+    async def _pump() -> None:
+        try:
+            async for item in async_iter:
+                event_queue.put(("event", item))
+        except Exception as exc:
+            event_queue.put(("error", exc))
+        finally:
+            event_queue.put(("done", None))
+
+    submit_async(_pump())
+
+    while True:
+        kind, payload = event_queue.get()
+        if kind == "done":
+            break
+        if kind == "error":
+            raise payload
+        yield payload
+
+
+def stream_chat_events(
+    user_text: str,
+    thread_id: str = "default-thread",
+    user_id: str = "default-user",
+) -> Iterator[tuple[str, Any]]:
+    """Sync wrapper around `astream_chat_events` for Streamlit."""
+    yield from _bridge_async_events(
+        astream_chat_events(user_text, thread_id=thread_id, user_id=user_id)
     )
 
 
@@ -479,19 +534,26 @@ def resume_approval_events(
     reason: str = "",
     user_id: str = "default-user",
 ) -> Iterator[tuple[str, Any]]:
-    """Resume a paused HITL interrupt with user approval or rejection."""
-    tid = str(thread_id)
-    config = build_run_config(
-        tid,
-        user_id=user_id,
-        run_name="hitl_resume",
-        tags=["chandra-gupta", "hitl", action],
+    """Sync wrapper around `aresume_approval_events` for Streamlit."""
+    yield from _bridge_async_events(
+        aresume_approval_events(thread_id, action=action, reason=reason, user_id=user_id)
     )
-    yield from _stream_graph_events(
-        Command(resume={"action": action, "reason": reason}),
-        tid,
-        config,
-    )
+
+
+def invoke_chat(
+    user_text: str,
+    thread_id: str = "default-thread",
+    user_id: str = "default-user",
+) -> str:
+    """Send one user message on `thread_id` and return the assistant reply."""
+    tokens = [
+        value
+        for event_type, value in stream_chat_events(
+            user_text, thread_id=thread_id, user_id=user_id
+        )
+        if event_type == "token"
+    ]
+    return "".join(tokens)
 
 
 def stream_chat(
@@ -508,8 +570,11 @@ def stream_chat(
 
 
 __all__ = [
+    "aresume_approval_events",
+    "astream_chat_events",
     "generate_youtube_notes",
     "get_chatbot",
+    "get_mcp_status",
     "get_memories",
     "get_pending_approval",
     "get_persistence_status",

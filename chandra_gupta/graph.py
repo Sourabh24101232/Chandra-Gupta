@@ -1,9 +1,8 @@
-"""LangGraph workflow definition for Chandra-Gupta (Stage 12: Postgres + LTM)."""
+"""LangGraph workflow definition for Chandra-Gupta (Stage 13: MCP + async)."""
 
 from __future__ import annotations
 
 from collections.abc import Set as AbstractSet
-from functools import partial
 
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
@@ -40,7 +39,8 @@ SYSTEM_PROMPT = (
     "When a user shares a YouTube URL asking for notes or a summary, call `youtube_notes_tool` "
     "and present the full structured Markdown notes clearly. "
     "Use `save_markdown_note` only when the user asks to save notes to disk. "
-    "Use `calculator` for exact arithmetic and the web search tool for fresh external facts."
+    "Use `calculator` for basic arithmetic, MCP math tools (`compound_interest`, `convert_units`) "
+    "when relevant, and the web search tool for fresh external facts."
 )
 
 
@@ -68,44 +68,32 @@ def _route_after_remember(state: ChatState) -> str:
     return "summarize_node" if should_summarize(state) else END
 
 
-def build_graph(
-    checkpointer: BaseCheckpointSaver | None = None,
-    tools: list[BaseTool] | None = None,
-    risky_tools: AbstractSet[str] | None = None,
-    store: BaseStore | None = None,
+def _build_system_prompt_with_memory(
+    state: ChatState,
+    config: RunnableConfig,
+    store: BaseStore | None,
+) -> str:
+    sys_prompt = SYSTEM_PROMPT
+    if store is not None:
+        user_id = str(
+            (config or {}).get("configurable", {}).get("user_id", "default-user")
+        )
+        memories = retrieve_user_memories(store, user_id, query=_latest_query(state))
+        mem_block = format_memories_for_prompt(memories)
+        if mem_block:
+            sys_prompt = f"{SYSTEM_PROMPT}\n\n{mem_block}"
+    return sys_prompt
+
+
+def _assemble_graph(
+    *,
+    llm,
+    chat_node,
+    active_tools: list[BaseTool],
+    active_risky: AbstractSet[str],
+    checkpointer: BaseCheckpointSaver | None,
+    store: BaseStore | None,
 ) -> CompiledStateGraph:
-    """Build and compile the StateGraph with LTM, HITL, RAG, & summarization."""
-    llm = create_llm()
-    if tools is not None:
-        active_tools = list(tools)
-    else:
-        active_tools = [*get_builtin_tools(), build_rag_tool(llm)]
-    active_risky = RISKY_TOOLS if risky_tools is None else frozenset(risky_tools)
-
-    # Keep unbound `llm` for summarize_node and remember_node so they never emit tool calls.
-    llm_with_tools = llm.bind_tools(active_tools) if active_tools else llm
-
-    def chat_node(
-        state: ChatState,
-        config: RunnableConfig,
-    ) -> dict:
-        """Read-only LTM personalization + Gemini invocation."""
-        sys_prompt = SYSTEM_PROMPT
-        if store is not None:
-            user_id = str(
-                (config or {}).get("configurable", {}).get("user_id", "default-user")
-            )
-            memories = retrieve_user_memories(
-                store, user_id, query=_latest_query(state)
-            )
-            mem_block = format_memories_for_prompt(memories)
-            if mem_block:
-                sys_prompt = f"{SYSTEM_PROMPT}\n\n{mem_block}"
-
-        prompt_messages = build_prompt_messages(state, system_prompt=sys_prompt)
-        response = llm_with_tools.invoke(prompt_messages, config=config)
-        return {"messages": [response]}
-
     summarize_node = make_summarize_node(llm)
     approval_node = make_approval_node(active_risky)
 
@@ -116,14 +104,11 @@ def build_graph(
 
     if store is not None:
         graph.add_node("remember_node", make_remember_node(llm, store=store))
-        end_target = "remember_node"
         graph.add_conditional_edges(
             "remember_node",
             _route_after_remember,
             {"summarize_node": "summarize_node", END: END},
         )
-    else:
-        end_target = "summarize_node"
 
     def _after_chat(state: ChatState) -> str:
         route = route_after_chat(
@@ -152,3 +137,63 @@ def build_graph(
 
     active_checkpointer = checkpointer if checkpointer is not None else InMemorySaver()
     return graph.compile(checkpointer=active_checkpointer, store=store)
+
+
+def build_graph(
+    checkpointer: BaseCheckpointSaver | None = None,
+    tools: list[BaseTool] | None = None,
+    risky_tools: AbstractSet[str] | None = None,
+    store: BaseStore | None = None,
+) -> CompiledStateGraph:
+    """Build and compile the sync StateGraph (used by unit checks/CLI)."""
+    llm = create_llm()
+    active_tools = (
+        list(tools) if tools is not None else [*get_builtin_tools(), build_rag_tool(llm)]
+    )
+    active_risky = RISKY_TOOLS if risky_tools is None else frozenset(risky_tools)
+    llm_with_tools = llm.bind_tools(active_tools) if active_tools else llm
+
+    def chat_node(state: ChatState, config: RunnableConfig) -> dict:
+        sys_prompt = _build_system_prompt_with_memory(state, config, store)
+        prompt_messages = build_prompt_messages(state, system_prompt=sys_prompt)
+        response = llm_with_tools.invoke(prompt_messages, config=config)
+        return {"messages": [response]}
+
+    return _assemble_graph(
+        llm=llm,
+        chat_node=chat_node,
+        active_tools=active_tools,
+        active_risky=active_risky,
+        checkpointer=checkpointer,
+        store=store,
+    )
+
+
+def build_async_graph(
+    checkpointer: BaseCheckpointSaver | None = None,
+    tools: list[BaseTool] | None = None,
+    risky_tools: AbstractSet[str] | None = None,
+    store: BaseStore | None = None,
+) -> CompiledStateGraph:
+    """Build and compile an async-native StateGraph supporting MCP tools."""
+    llm = create_llm()
+    active_tools = (
+        list(tools) if tools is not None else [*get_builtin_tools(), build_rag_tool(llm)]
+    )
+    active_risky = RISKY_TOOLS if risky_tools is None else frozenset(risky_tools)
+    llm_with_tools = llm.bind_tools(active_tools) if active_tools else llm
+
+    async def chat_node(state: ChatState, config: RunnableConfig) -> dict:
+        sys_prompt = _build_system_prompt_with_memory(state, config, store)
+        prompt_messages = build_prompt_messages(state, system_prompt=sys_prompt)
+        response = await llm_with_tools.ainvoke(prompt_messages, config=config)
+        return {"messages": [response]}
+
+    return _assemble_graph(
+        llm=llm,
+        chat_node=chat_node,
+        active_tools=active_tools,
+        active_risky=active_risky,
+        checkpointer=checkpointer,
+        store=store,
+    )
