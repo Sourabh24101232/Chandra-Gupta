@@ -6,6 +6,7 @@ import streamlit as st
 
 from backend import (
     generate_youtube_notes,
+    get_pending_approval,
     get_thread_context_info,
     get_thread_documents,
     get_thread_messages,
@@ -16,6 +17,7 @@ from backend import (
     list_all_threads,
     new_thread_id,
     remove_thread,
+    resume_approval_events,
     stream_chat_events,
 )
 
@@ -109,7 +111,8 @@ except Exception:
 if tools_info:
     with st.sidebar.expander("Active Tools", expanded=False):
         for tool_meta in tools_info:
-            st.markdown(f"- **`{tool_meta['name']}`**: {tool_meta['description']}")
+            badge = " ⚠️ *(approval required)*" if tool_meta.get("requires_approval") else ""
+            st.markdown(f"- **`{tool_meta['name']}`**{badge}: {tool_meta['description']}")
 
 if st.sidebar.button("➕ New Chat", use_container_width=True):
     reset_chat()
@@ -256,7 +259,7 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption("Stage 10 — YouTube Notes + Advanced RAG Dev/Demo Client")
+st.caption("Stage 11 — HITL Approval + YouTube + Advanced RAG Dev/Demo Client")
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):
@@ -264,20 +267,14 @@ for message in st.session_state["message_history"]:
         if message.get("rag_meta"):
             render_rag_meta(message["rag_meta"])
 
-user_input = st.chat_input("Ask Chandra-Gupta anything...")
 
-if user_input:
-    st.session_state["message_history"].append({"role": "user", "content": user_input})
-    with st.chat_message("user"):
-        st.markdown(user_input)
-
+def _run_event_stream(event_iter) -> None:
+    """Render live tool status, RAG details, and tokens from a backend event stream."""
     with st.chat_message("assistant"):
-        status_holder: dict = {"box": None, "rag_meta": None}
+        status_holder: dict = {"box": None, "rag_meta": None, "approval": None}
 
         def token_generator():
-            for event_type, value in stream_chat_events(
-                user_input, thread_id=active_thread_id
-            ):
+            for event_type, value in event_iter:
                 if event_type == "tool_start":
                     label = f"🔧 Using `{value}` …"
                     if status_holder["box"] is None:
@@ -291,6 +288,8 @@ if user_input:
                         status_holder["box"].write(f"Finished `{value}`")
                 elif event_type == "rag_meta":
                     status_holder["rag_meta"] = value
+                elif event_type == "approval_required":
+                    status_holder["approval"] = value
                 elif event_type == "token":
                     yield value
 
@@ -315,3 +314,51 @@ if user_input:
                 if status_holder["rag_meta"] is not None:
                     entry["rag_meta"] = status_holder["rag_meta"]
                 st.session_state["message_history"].append(entry)
+            if status_holder["approval"] is not None:
+                st.rerun()
+
+
+try:
+    pending_approval = get_pending_approval(active_thread_id)
+except Exception:
+    pending_approval = None
+
+if pending_approval is not None:
+    st.warning("⏸️ **Approval Required** — This action is paused before execution.")
+    for tc in pending_approval.get("pending_tool_calls", []):
+        st.markdown(f"**Tool:** `{tc.get('name', 'unknown')}`")
+        st.json(tc.get("args", {}))
+
+    reject_reason = st.text_input(
+        "Optional reason if rejecting",
+        key=f"hitl-reason-{active_thread_id}",
+        placeholder="e.g., Change filename or skip saving",
+    )
+    col_approve, col_reject = st.columns(2)
+    with col_approve:
+        if st.button("✅ Approve & Run", type="primary", use_container_width=True):
+            _run_event_stream(
+                resume_approval_events(active_thread_id, action="approve")
+            )
+            st.rerun()
+    with col_reject:
+        if st.button("❌ Reject", type="secondary", use_container_width=True):
+            _run_event_stream(
+                resume_approval_events(
+                    active_thread_id,
+                    action="reject",
+                    reason=reject_reason,
+                )
+            )
+            st.rerun()
+else:
+    user_input = st.chat_input("Ask Chandra-Gupta anything...")
+
+    if user_input:
+        st.session_state["message_history"].append(
+            {"role": "user", "content": user_input}
+        )
+        with st.chat_message("user"):
+            st.markdown(user_input)
+
+        _run_event_stream(stream_chat_events(user_input, thread_id=active_thread_id))

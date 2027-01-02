@@ -1,6 +1,9 @@
-"""LangGraph workflow definition for Chandra-Gupta (Stage 9: Advanced RAG)."""
+"""LangGraph workflow definition for Chandra-Gupta (Stage 11: HITL approval)."""
 
 from __future__ import annotations
+
+from collections.abc import Set as AbstractSet
+from functools import partial
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
@@ -12,6 +15,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
 from chandra_gupta.config import settings
+from chandra_gupta.hitl import make_approval_node, route_after_chat
 from chandra_gupta.rag_graph import build_rag_tool
 from chandra_gupta.state import ChatState
 from chandra_gupta.summarizer import (
@@ -19,7 +23,7 @@ from chandra_gupta.summarizer import (
     make_summarize_node,
     should_summarize,
 )
-from chandra_gupta.tools import get_builtin_tools
+from chandra_gupta.tools import RISKY_TOOLS, get_builtin_tools
 
 SYSTEM_PROMPT = (
     "You are Chandra-Gupta, a concise, accurate AI engineering assistant. "
@@ -28,6 +32,7 @@ SYSTEM_PROMPT = (
     "in this chat, call `rag_tool` and present its verified answer along with cited sources. "
     "When a user shares a YouTube URL asking for notes or a summary, call `youtube_notes_tool` "
     "and present the full structured Markdown notes clearly. "
+    "Use `save_markdown_note` only when the user asks to save notes to disk. "
     "Use `calculator` for exact arithmetic and the web search tool for fresh external facts."
 )
 
@@ -45,25 +50,18 @@ def create_llm() -> ChatGoogleGenerativeAI:
     )
 
 
-def _route_after_chat(state: ChatState) -> str:
-    messages = state.get("messages", [])
-    if messages and getattr(messages[-1], "tool_calls", None):
-        return "tools"
-    if should_summarize(state):
-        return "summarize_node"
-    return END
-
-
 def build_graph(
     checkpointer: BaseCheckpointSaver | None = None,
     tools: list[BaseTool] | None = None,
+    risky_tools: AbstractSet[str] | None = None,
 ) -> CompiledStateGraph:
-    """Build and compile the ReAct StateGraph with Advanced RAG & summarization."""
+    """Build and compile the StateGraph with HITL approval, RAG, & summarization."""
     llm = create_llm()
     if tools is not None:
         active_tools = list(tools)
     else:
         active_tools = [*get_builtin_tools(), build_rag_tool(llm)]
+    active_risky = RISKY_TOOLS if risky_tools is None else frozenset(risky_tools)
 
     # Keep unbound `llm` for summarize_node so it never emits tool calls.
     llm_with_tools = llm.bind_tools(active_tools) if active_tools else llm
@@ -75,6 +73,7 @@ def build_graph(
         return {"messages": [response]}
 
     summarize_node = make_summarize_node(llm)
+    approval_node = make_approval_node(active_risky)
 
     graph = StateGraph(ChatState)
     graph.add_node("chat_node", chat_node)
@@ -84,10 +83,17 @@ def build_graph(
     route_map = {"summarize_node": "summarize_node", END: END}
     if active_tools:
         graph.add_node("tools", ToolNode(active_tools))
+        graph.add_node("approval_node", approval_node)
         graph.add_edge("tools", "chat_node")
         route_map["tools"] = "tools"
+        route_map["approval_node"] = "approval_node"
 
-    graph.add_conditional_edges("chat_node", _route_after_chat, route_map)
+    router = partial(
+        route_after_chat,
+        risky_tools=active_risky,
+        should_summarize_fn=should_summarize,
+    )
+    graph.add_conditional_edges("chat_node", router, route_map)
     graph.add_edge("summarize_node", END)
 
     active_checkpointer = checkpointer if checkpointer is not None else InMemorySaver()

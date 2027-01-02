@@ -1,11 +1,11 @@
-"""Public backend facade for Chandra-Gupta (Stage 10)."""
+"""Public backend facade for Chandra-Gupta (Stage 11)."""
 
 from __future__ import annotations
 
 import json
 import uuid
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.documents import Document
 from langchain_core.messages import (
@@ -14,6 +14,7 @@ from langchain_core.messages import (
     HumanMessage,
     ToolMessage,
 )
+from langgraph.types import Command
 
 from chandra_gupta.config import settings
 from chandra_gupta.db import (
@@ -27,6 +28,7 @@ from chandra_gupta.db import (
     upsert_thread,
 )
 from chandra_gupta.graph import build_graph, create_llm
+from chandra_gupta.hitl import extract_pending_approval_from_state
 from chandra_gupta.message_utils import (
     extract_text,
     format_messages_for_ui,
@@ -41,7 +43,7 @@ from chandra_gupta.rag import (
 )
 from chandra_gupta.rag_graph import build_rag_tool
 from chandra_gupta.summarizer import estimate_tokens
-from chandra_gupta.tools import get_builtin_tools, get_search_backend_name
+from chandra_gupta.tools import RISKY_TOOLS, get_builtin_tools, get_search_backend_name
 from chandra_gupta.youtube import NoteStyle, build_youtube_notes_tool, generate_notes
 
 # Lazy-initialized SQLite connection, checkpointer, LLM, tools, and graph.
@@ -100,7 +102,11 @@ def _ensure_initialized() -> None:
             ),
         ]
     if _chatbot is None:
-        _chatbot = build_graph(checkpointer=_checkpointer, tools=_tools)
+        _chatbot = build_graph(
+            checkpointer=_checkpointer,
+            tools=_tools,
+            risky_tools=RISKY_TOOLS,
+        )
 
 
 def get_chatbot():
@@ -117,16 +123,22 @@ def get_tracing_status() -> dict[str, str | bool]:
     }
 
 
-def get_tools_summary() -> list[dict[str, str]]:
-    """Return safe display metadata for active tools."""
+def get_tools_summary() -> list[dict[str, Any]]:
+    """Return safe display metadata for active tools including HITL policy."""
     active = _tools if _tools is not None else get_builtin_tools()
     search_backend = get_search_backend_name()
-    summary: list[dict[str, str]] = []
+    summary: list[dict[str, Any]] = []
     for t in active:
         desc = (t.description or "").strip().splitlines()[0]
         if t.name in {"web_search", "tavily_search"}:
             desc = f"{desc} [{search_backend}]"
-        summary.append({"name": t.name, "description": desc})
+        summary.append(
+            {
+                "name": t.name,
+                "description": desc,
+                "requires_approval": t.name in RISKY_TOOLS,
+            }
+        )
     return summary
 
 
@@ -145,6 +157,14 @@ def get_thread_context_info(thread_id: str) -> dict[str, Any]:
         "estimated_tokens": estimate_tokens(messages)
         + (max(1, len(summary) // 4) if summary else 0),
     }
+
+
+def get_pending_approval(thread_id: str) -> dict[str, Any] | None:
+    """Return the paused HITL approval payload for `thread_id`, or None."""
+    state = get_chatbot().get_state(
+        build_run_config(thread_id, run_name="check_pending_approval")
+    )
+    return extract_pending_approval_from_state(state)
 
 
 def _record_user_turn(thread_id: str, user_text: str) -> None:
@@ -243,7 +263,11 @@ def generate_youtube_notes(
             source_name=f"youtube:{result['video_id']}",
             source_type="youtube",
         )
-        upsert_thread(_db_conn, tid, title=make_thread_title(f"YouTube: {result['video_id']}"))
+        upsert_thread(
+            _db_conn,
+            tid,
+            title=make_thread_title(f"YouTube: {result['video_id']}"),
+        )
 
     return {
         **result,
@@ -289,29 +313,16 @@ def _parse_rag_meta(content: Any) -> dict[str, Any] | None:
     return None
 
 
-def stream_chat_events(
-    user_text: str,
-    thread_id: str = "default-thread",
+def _stream_graph_events(
+    graph_input: Any,
+    tid: str,
+    config: dict[str, Any],
 ) -> Iterator[tuple[str, Any]]:
-    """Yield UI-agnostic `(event_type, value)` tuples for one user turn.
-
-    Event types:
-        - ("tool_start", tool_name)
-        - ("tool_end", tool_name)
-        - ("rag_meta", metadata_dict)
-        - ("token", text)
-    """
-    tid = str(thread_id)
-    _record_user_turn(tid, user_text)
-    config = build_run_config(
-        tid,
-        run_name="chat_turn",
-        tags=["chandra-gupta", "stream"],
-    )
+    """Shared event parser for both normal chat turns and HITL resumes."""
     seen_tool_calls: set[str] = set()
 
     for message_chunk, metadata in get_chatbot().stream(
-        {"messages": [HumanMessage(content=user_text)]},
+        graph_input,
         config=config,
         stream_mode="messages",
     ):
@@ -341,6 +352,48 @@ def stream_chat_events(
             if text:
                 yield ("token", text)
 
+    pending = get_pending_approval(tid)
+    if pending is not None:
+        yield ("approval_required", pending)
+
+
+def stream_chat_events(
+    user_text: str,
+    thread_id: str = "default-thread",
+) -> Iterator[tuple[str, Any]]:
+    """Yield UI-agnostic `(event_type, value)` tuples for one user turn."""
+    tid = str(thread_id)
+    _record_user_turn(tid, user_text)
+    config = build_run_config(
+        tid,
+        run_name="chat_turn",
+        tags=["chandra-gupta", "stream"],
+    )
+    yield from _stream_graph_events(
+        {"messages": [HumanMessage(content=user_text)]},
+        tid,
+        config,
+    )
+
+
+def resume_approval_events(
+    thread_id: str,
+    action: Literal["approve", "reject"],
+    reason: str = "",
+) -> Iterator[tuple[str, Any]]:
+    """Resume a paused HITL interrupt with user approval or rejection."""
+    tid = str(thread_id)
+    config = build_run_config(
+        tid,
+        run_name="hitl_resume",
+        tags=["chandra-gupta", "hitl", action],
+    )
+    yield from _stream_graph_events(
+        Command(resume={"action": action, "reason": reason}),
+        tid,
+        config,
+    )
+
 
 def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[str]:
     """Stream non-empty assistant text chunks emitted by `chat_node` only."""
@@ -352,6 +405,7 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
 __all__ = [
     "generate_youtube_notes",
     "get_chatbot",
+    "get_pending_approval",
     "get_thread_context_info",
     "get_thread_documents",
     "get_thread_messages",
@@ -363,6 +417,7 @@ __all__ = [
     "list_all_threads",
     "new_thread_id",
     "remove_thread",
+    "resume_approval_events",
     "stream_chat",
     "stream_chat_events",
 ]
