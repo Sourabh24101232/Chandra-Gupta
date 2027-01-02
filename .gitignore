@@ -1,6 +1,3 @@
-# Local planning guide (do not push to GitHub)
-guide.md
-
 # Virtual environments
 botenv/
 .venv/
@@ -45,3 +42,6 @@ frontend/out/
 Thumbs.db
 .vscode/
 .idea/
+
+
+guide.md

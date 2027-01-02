@@ -142,7 +142,8 @@ Chandra-Gupta/
 │       ├── components/               # Workspace components + ui/ base primitives
 │       └── lib/                      # Typed REST & SSE client
 ├── eval/                             # Reproducible RAG evaluation corpus & benchmark runner
-├── docker-compose.yml                # PostgreSQL service configuration
+├── tests/                            # Offline pytest suite (core, RAG, HITL, memory, API)
+├── docker-compose.yml                # Full-stack Compose (postgres + api + frontend)
 └── README.md
 ```
 
@@ -181,8 +182,8 @@ pip install -r backend/requirements.txt
 ```env
 # Google Gemini (required)
 GOOGLE_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-2.5-flash
-GEMINI_EMBEDDING_MODEL=text-embedding-004
+GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001
 
 # Tavily web search (optional — enables CRAG web fallback)
 TAVILY_API_KEY=
@@ -201,16 +202,28 @@ ENABLE_LONG_TERM_MEMORY=true
 
 # Remote MCP server URL & CORS (optional)
 MCP_EXPENSE_URL=
-API_ALLOWED_ORIGINS=http://localhost:8501,http://localhost:3000
+API_ALLOWED_ORIGINS=http://localhost:3000
 ```
 
-> Never commit `.env`, `web/.env.local`, or runtime files inside `data/`.
+> Never commit `.env`, `frontend/.env.local`, or runtime files inside `data/`.
 
 ### 3. Run
 
+**Option A — Full stack with Docker Compose (single command):**
+
 ```powershell
-# Start PostgreSQL (when using Postgres checkpoints / LTM)
-docker compose up -d
+docker compose up --build -d
+docker compose ps
+```
+
+- Frontend workspace: `http://localhost:3000`
+- FastAPI & OpenAPI docs: `http://localhost:8000/docs`
+
+**Option B — Local development:**
+
+```powershell
+# Start PostgreSQL (optional — SQLite used as fallback when stopped)
+docker compose up -d postgres
 
 # Start the FastAPI + SSE service -> http://localhost:8000/docs
 uvicorn api:app --reload --app-dir backend
@@ -224,7 +237,9 @@ npm run dev
 ### 4. Tests & Evaluations
 
 ```powershell
-pytest
+pip install pytest ruff
+pytest -v
+ruff check backend eval tests
 python eval/run_eval.py
 ```
 
