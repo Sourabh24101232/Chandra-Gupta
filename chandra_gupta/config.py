@@ -40,6 +40,8 @@ class Settings:
     rag_chunk_size: int
     rag_chunk_overlap: int
     tavily_api_key: str = field(repr=False)
+    postgres_uri: str = field(repr=False)
+    enable_long_term_memory: bool
     mcp_expense_url: str
 
     def ensure_directories(self) -> None:
@@ -78,6 +80,8 @@ def load_settings() -> Settings:
         rag_chunk_size=int(os.getenv("RAG_CHUNK_SIZE", "1000")),
         rag_chunk_overlap=int(os.getenv("RAG_CHUNK_OVERLAP", "200")),
         tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
+        postgres_uri=os.getenv("POSTGRES_URI", "").strip(),
+        enable_long_term_memory=_as_bool(os.getenv("ENABLE_LONG_TERM_MEMORY", "true")),
         mcp_expense_url=os.getenv("MCP_EXPENSE_URL", "").strip(),
     )
 

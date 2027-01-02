@@ -29,3 +29,7 @@ faiss-cpu>=1.9.0
 
 # YouTube Transcript Notes (Stage 10)
 youtube-transcript-api>=1.0.0
+
+# Unified PostgreSQL & Long-Term Memory (Stage 12)
+langgraph-checkpoint-postgres>=2.0.0
+psycopg[binary,pool]>=3.2.0

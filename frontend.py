@@ -6,7 +6,9 @@ import streamlit as st
 
 from backend import (
     generate_youtube_notes,
+    get_memories,
     get_pending_approval,
+    get_persistence_status,
     get_thread_context_info,
     get_thread_documents,
     get_thread_messages,
@@ -16,6 +18,7 @@ from backend import (
     ingest_web_url,
     list_all_threads,
     new_thread_id,
+    remove_memory,
     remove_thread,
     resume_approval_events,
     stream_chat_events,
@@ -83,6 +86,37 @@ except Exception as exc:
 # ------------------------------ Sidebar --------------------------------------
 st.sidebar.title("Chandra-Gupta")
 st.sidebar.caption(f"Active: `{active_thread_id[:8]}`")
+
+active_user_id: str = st.sidebar.text_input(
+    "User Profile",
+    value="default-user",
+    key="user-profile-id",
+    help="Cross-thread long-term memories are isolated per user ID.",
+).strip() or "default-user"
+
+pg_status = get_persistence_status()
+db_label = "Postgres" if pg_status["backend"] == "postgres" else "SQLite"
+ltm_label = "ON" if pg_status["ltm_enabled"] else "OFF"
+st.sidebar.caption(f"DB: `{db_label}` · LTM: `{ltm_label}`")
+if pg_status["error"]:
+    st.sidebar.warning(pg_status["error"])
+
+if pg_status["ltm_enabled"]:
+    try:
+        user_memories = get_memories(active_user_id)
+    except Exception:
+        user_memories = []
+    with st.sidebar.expander(f"Saved Memories ({len(user_memories)})", expanded=False):
+        if not user_memories:
+            st.caption("No long-term memories saved for this user yet.")
+        for mem in user_memories:
+            m_col, d_col = st.columns([0.82, 0.18])
+            with m_col:
+                st.markdown(f"- {mem['text']}")
+            with d_col:
+                if st.button("🗑️", key=f"mem-del-{mem['id']}", help="Delete memory"):
+                    remove_memory(active_user_id, mem["id"])
+                    st.rerun()
 
 tracing = get_tracing_status()
 if tracing["enabled"]:
@@ -259,7 +293,7 @@ for row in saved_threads:
 
 # ------------------------------ Main Chat UI ---------------------------------
 st.title("Chandra-Gupta")
-st.caption("Stage 11 — HITL Approval + YouTube + Advanced RAG Dev/Demo Client")
+st.caption("Stage 12 — Unified Postgres + LTM Dev/Demo Client")
 
 for message in st.session_state["message_history"]:
     with st.chat_message(message["role"]):
@@ -338,7 +372,9 @@ if pending_approval is not None:
     with col_approve:
         if st.button("✅ Approve & Run", type="primary", use_container_width=True):
             _run_event_stream(
-                resume_approval_events(active_thread_id, action="approve")
+                resume_approval_events(
+                    active_thread_id, action="approve", user_id=active_user_id
+                )
             )
             st.rerun()
     with col_reject:
@@ -348,6 +384,7 @@ if pending_approval is not None:
                     active_thread_id,
                     action="reject",
                     reason=reject_reason,
+                    user_id=active_user_id,
                 )
             )
             st.rerun()
@@ -361,4 +398,8 @@ else:
         with st.chat_message("user"):
             st.markdown(user_input)
 
-        _run_event_stream(stream_chat_events(user_input, thread_id=active_thread_id))
+        _run_event_stream(
+            stream_chat_events(
+                user_input, thread_id=active_thread_id, user_id=active_user_id
+            )
+        )

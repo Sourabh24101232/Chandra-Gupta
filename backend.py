@@ -1,4 +1,4 @@
-"""Public backend facade for Chandra-Gupta (Stage 11)."""
+"""Public backend facade for Chandra-Gupta (Stage 12: Unified Postgres + LTM)."""
 
 from __future__ import annotations
 
@@ -29,6 +29,19 @@ from chandra_gupta.db import (
 )
 from chandra_gupta.graph import build_graph, create_llm
 from chandra_gupta.hitl import extract_pending_approval_from_state
+from chandra_gupta.memory import (
+    create_postgres_checkpointer,
+    create_postgres_pool,
+    create_postgres_store,
+    delete_user_memory,
+    init_postgres_metadata_tables,
+    list_user_memories,
+    pg_delete_thread,
+    pg_list_thread_documents,
+    pg_list_threads,
+    pg_save_document_record,
+    pg_upsert_thread,
+)
 from chandra_gupta.message_utils import (
     extract_text,
     format_messages_for_ui,
@@ -46,12 +59,74 @@ from chandra_gupta.summarizer import estimate_tokens
 from chandra_gupta.tools import RISKY_TOOLS, get_builtin_tools, get_search_backend_name
 from chandra_gupta.youtube import NoteStyle, build_youtube_notes_tool, generate_notes
 
-# Lazy-initialized SQLite connection, checkpointer, LLM, tools, and graph.
+# Lazy-initialized persistence (Postgres primary, SQLite zero-Docker fallback).
+_backend_kind: str | None = None  # "postgres" | "sqlite"
+_pg_pool = None
 _db_conn = None
 _checkpointer = None
+_store = None
+_persistence_error: str = ""
 _llm = None
 _tools = None
 _chatbot = None
+
+
+def _init_persistence() -> None:
+    """Connect to unified Postgres in Docker; fall back cleanly to SQLite dev mode."""
+    global _backend_kind, _pg_pool, _db_conn, _checkpointer, _store, _persistence_error
+    if _backend_kind is not None:
+        return
+
+    if settings.postgres_uri:
+        try:
+            pool = create_postgres_pool(settings.postgres_uri)
+            init_postgres_metadata_tables(pool)
+            checkpointer = create_postgres_checkpointer(pool)
+            store = (
+                create_postgres_store(pool)
+                if settings.enable_long_term_memory
+                else None
+            )
+            _pg_pool = pool
+            _checkpointer = checkpointer
+            _store = store
+            _backend_kind = "postgres"
+            _persistence_error = ""
+            return
+        except Exception as exc:
+            _persistence_error = f"Postgres unavailable ({exc}); using SQLite fallback."
+
+    _db_conn = get_sqlite_connection()
+    init_metadata_tables(_db_conn)
+    _checkpointer = create_checkpointer(_db_conn)
+    _store = None
+    _backend_kind = "sqlite"
+
+
+def _meta_upsert_thread(thread_id: str, title: str | None = None) -> None:
+    if _backend_kind == "postgres":
+        pg_upsert_thread(_pg_pool, thread_id, title=title)
+    else:
+        upsert_thread(_db_conn, thread_id, title=title)
+
+
+def _meta_list_threads() -> list[dict[str, str]]:
+    if _backend_kind == "postgres":
+        return pg_list_threads(_pg_pool)
+    return list_threads(_db_conn)
+
+
+def _meta_save_doc(thread_id: str, **summary: Any) -> None:
+    if _backend_kind == "postgres":
+        pg_save_document_record(_pg_pool, thread_id=thread_id, **summary)
+    else:
+        save_document_record(_db_conn, thread_id=thread_id, **summary)
+
+
+def _meta_list_docs(thread_id: str) -> list[dict[str, Any]]:
+    if _backend_kind == "postgres":
+        return pg_list_thread_documents(_pg_pool, thread_id)
+    return list_thread_documents(_db_conn, thread_id)
 
 
 def _index_docs_for_thread(
@@ -69,27 +144,17 @@ def _index_docs_for_thread(
         source_name=source_name,
         source_type=source_type,
     )
-    upsert_thread(_db_conn, tid)
-    save_document_record(_db_conn, thread_id=tid, **summary)
+    _meta_upsert_thread(tid)
+    _meta_save_doc(tid, **summary)
     return summary
 
 
 def _ensure_initialized() -> None:
-    """Initialize SQLite connection, metadata schema, checkpointer, tools, and graph."""
-    global _db_conn, _checkpointer, _llm, _tools, _chatbot
-    if (
-        _chatbot is not None
-        and _db_conn is not None
-        and _checkpointer is not None
-        and _tools is not None
-        and _llm is not None
-    ):
+    """Initialize persistence, LLM, tools, and compiled LangGraph workflow."""
+    global _llm, _tools, _chatbot
+    _init_persistence()
+    if _chatbot is not None and _tools is not None and _llm is not None:
         return
-    if _db_conn is None:
-        _db_conn = get_sqlite_connection()
-        init_metadata_tables(_db_conn)
-    if _checkpointer is None:
-        _checkpointer = create_checkpointer(_db_conn)
     if _llm is None:
         _llm = create_llm()
     if _tools is None:
@@ -106,6 +171,7 @@ def _ensure_initialized() -> None:
             checkpointer=_checkpointer,
             tools=_tools,
             risky_tools=RISKY_TOOLS,
+            store=_store,
         )
 
 
@@ -113,6 +179,16 @@ def get_chatbot():
     """Return the singleton compiled LangGraph chatbot."""
     _ensure_initialized()
     return _chatbot
+
+
+def get_persistence_status() -> dict[str, Any]:
+    """Return active database backend and LTM status (never exposes credentials)."""
+    _init_persistence()
+    return {
+        "backend": _backend_kind,
+        "ltm_enabled": _store is not None,
+        "error": _persistence_error,
+    }
 
 
 def get_tracing_status() -> dict[str, str | bool]:
@@ -140,6 +216,18 @@ def get_tools_summary() -> list[dict[str, Any]]:
             }
         )
     return summary
+
+
+def get_memories(user_id: str) -> list[dict[str, Any]]:
+    """Return stored long-term memories for `user_id`."""
+    _init_persistence()
+    return list_user_memories(_store, user_id)
+
+
+def remove_memory(user_id: str, memory_id: str) -> None:
+    """Delete a single long-term memory entry for `user_id`."""
+    _init_persistence()
+    delete_user_memory(_store, user_id, memory_id)
 
 
 def get_thread_context_info(thread_id: str) -> dict[str, Any]:
@@ -170,12 +258,12 @@ def get_pending_approval(thread_id: str) -> dict[str, Any] | None:
 def _record_user_turn(thread_id: str, user_text: str) -> None:
     """Insert thread row with a readable title on first turn, or bump updated_at."""
     _ensure_initialized()
-    existing = {row["thread_id"]: row["title"] for row in list_threads(_db_conn)}
+    existing = {row["thread_id"]: row["title"] for row in _meta_list_threads()}
     current_title = existing.get(thread_id)
     if current_title is None or current_title == "New chat":
-        upsert_thread(_db_conn, thread_id, title=make_thread_title(user_text))
+        _meta_upsert_thread(thread_id, title=make_thread_title(user_text))
     else:
-        upsert_thread(_db_conn, thread_id)
+        _meta_upsert_thread(thread_id)
 
 
 def new_thread_id() -> str:
@@ -185,20 +273,23 @@ def new_thread_id() -> str:
 
 def list_all_threads() -> list[dict[str, str]]:
     """List persisted threads ordered most-recently-updated first."""
-    _ensure_initialized()
-    return list_threads(_db_conn)
+    _init_persistence()
+    return _meta_list_threads()
 
 
 def remove_thread(thread_id: str) -> None:
-    """Delete a thread, its SQLite records, checkpoints, and vector store."""
-    _ensure_initialized()
+    """Delete a thread, its metadata, checkpoints, and vector store."""
+    _init_persistence()
     tid = str(thread_id)
-    delete_thread(_db_conn, _checkpointer, tid)
+    if _backend_kind == "postgres":
+        pg_delete_thread(_pg_pool, _checkpointer, tid)
+    else:
+        delete_thread(_db_conn, _checkpointer, tid)
     delete_thread_vector_store(tid)
 
 
 def get_thread_messages(thread_id: str) -> list[dict[str, str]]:
-    """Load and format persisted messages for a thread from SQLite checkpoints."""
+    """Load and format persisted messages for a thread from checkpoints."""
     state = get_chatbot().get_state(
         build_run_config(thread_id, run_name="load_thread")
     )
@@ -211,22 +302,22 @@ def ingest_uploaded_file(
     filename: str,
     thread_id: str,
 ) -> dict[str, Any]:
-    """Ingest an uploaded document and persist metadata in SQLite."""
+    """Ingest an uploaded document and persist metadata."""
     _ensure_initialized()
     tid = str(thread_id)
     summary = ingest_file(file_bytes, thread_id=tid, filename=filename)
-    upsert_thread(_db_conn, tid)
-    save_document_record(_db_conn, thread_id=tid, **summary)
+    _meta_upsert_thread(tid)
+    _meta_save_doc(tid, **summary)
     return summary
 
 
 def ingest_web_url(url: str, thread_id: str) -> dict[str, Any]:
-    """Fetch, validate, index a public web URL, and persist metadata in SQLite."""
+    """Fetch, validate, index a public web URL, and persist metadata."""
     _ensure_initialized()
     tid = str(thread_id)
     summary = ingest_url(url, thread_id=tid)
-    upsert_thread(_db_conn, tid)
-    save_document_record(_db_conn, thread_id=tid, **summary)
+    _meta_upsert_thread(tid)
+    _meta_save_doc(tid, **summary)
     return summary
 
 
@@ -263,8 +354,7 @@ def generate_youtube_notes(
             source_name=f"youtube:{result['video_id']}",
             source_type="youtube",
         )
-        upsert_thread(
-            _db_conn,
+        _meta_upsert_thread(
             tid,
             title=make_thread_title(f"YouTube: {result['video_id']}"),
         )
@@ -278,16 +368,21 @@ def generate_youtube_notes(
 
 def get_thread_documents(thread_id: str) -> list[dict[str, Any]]:
     """Return indexed knowledge sources for `thread_id`."""
-    _ensure_initialized()
-    return list_thread_documents(_db_conn, str(thread_id))
+    _init_persistence()
+    return _meta_list_docs(str(thread_id))
 
 
-def invoke_chat(user_text: str, thread_id: str = "default-thread") -> str:
+def invoke_chat(
+    user_text: str,
+    thread_id: str = "default-thread",
+    user_id: str = "default-user",
+) -> str:
     """Send one user message on `thread_id` and return the assistant reply."""
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
     config = build_run_config(
         tid,
+        user_id=user_id,
         run_name="chat_turn",
         tags=["chandra-gupta", "invoke"],
     )
@@ -360,12 +455,14 @@ def _stream_graph_events(
 def stream_chat_events(
     user_text: str,
     thread_id: str = "default-thread",
+    user_id: str = "default-user",
 ) -> Iterator[tuple[str, Any]]:
     """Yield UI-agnostic `(event_type, value)` tuples for one user turn."""
     tid = str(thread_id)
     _record_user_turn(tid, user_text)
     config = build_run_config(
         tid,
+        user_id=user_id,
         run_name="chat_turn",
         tags=["chandra-gupta", "stream"],
     )
@@ -380,11 +477,13 @@ def resume_approval_events(
     thread_id: str,
     action: Literal["approve", "reject"],
     reason: str = "",
+    user_id: str = "default-user",
 ) -> Iterator[tuple[str, Any]]:
     """Resume a paused HITL interrupt with user approval or rejection."""
     tid = str(thread_id)
     config = build_run_config(
         tid,
+        user_id=user_id,
         run_name="hitl_resume",
         tags=["chandra-gupta", "hitl", action],
     )
@@ -395,9 +494,15 @@ def resume_approval_events(
     )
 
 
-def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[str]:
+def stream_chat(
+    user_text: str,
+    thread_id: str = "default-thread",
+    user_id: str = "default-user",
+) -> Iterator[str]:
     """Stream non-empty assistant text chunks emitted by `chat_node` only."""
-    for event_type, value in stream_chat_events(user_text, thread_id=thread_id):
+    for event_type, value in stream_chat_events(
+        user_text, thread_id=thread_id, user_id=user_id
+    ):
         if event_type == "token":
             yield value
 
@@ -405,7 +510,9 @@ def stream_chat(user_text: str, thread_id: str = "default-thread") -> Iterator[s
 __all__ = [
     "generate_youtube_notes",
     "get_chatbot",
+    "get_memories",
     "get_pending_approval",
+    "get_persistence_status",
     "get_thread_context_info",
     "get_thread_documents",
     "get_thread_messages",
@@ -416,6 +523,7 @@ __all__ = [
     "invoke_chat",
     "list_all_threads",
     "new_thread_id",
+    "remove_memory",
     "remove_thread",
     "resume_approval_events",
     "stream_chat",
